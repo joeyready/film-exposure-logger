@@ -1,115 +1,455 @@
-
 #include <Arduino.h>
 #include <Wire.h>
 #include <U8g2lib.h>
+#include <SPI.h>
+#include <SD.h>
 
 // OLED
 #define OLED_SDA 21
 #define OLED_SCL 22
 
-U8G2_SSD1309_128X64_NONAME0_F_HW_I2C display(
-    U8G2_R0,
-    U8X8_PIN_NONE
-);
+U8G2_SSD1309_128X64_NONAME0_F_HW_I2C display(U8G2_R0, U8X8_PIN_NONE);
 
-// Physical buttons
-#define BUTTON_1 13
-#define BUTTON_2 14
-#define BUTTON_3 25
-#define BUTTON_4 26
-#define BUTTON_5 27
-#define BUTTON_6 32
+// SD
+#define SD_CS   5
+#define SD_SCK  18
+#define SD_MISO 19
+#define SD_MOSI 23
+const char* LOG_FILE   = "/exposures.csv";
+const char* ROLLS_FILE = "/rolls.csv";
+bool sdReady = false;
+
+// Buttons
+#define BUTTON_1 13  // left
+#define BUTTON_2 14  // right
+#define BUTTON_3 25  // down (-1)
+#define BUTTON_4 26  // up (+1)
+#define BUTTON_5 27  // MENU (main) / BACK (menus)
+#define BUTTON_6 32  // SHOT (main) / OK (menus)
 
 // Exposure settings
-int frameNumber = 1;
-int selectedSetting = 0;
+int selectedSetting = 0;   // 0 = shutter, 1 = aperture (ISO is set per roll)
 
-const char* settings[] = {
-    "SHUTTER",
-    "APERTURE",
-    "ISO"
+const char* shutters[]  = {"30s", "15s", "8s", "4s", "2s", "1s", "1/2", "1/4", "1/8", "1/15", "1/30", "1/60", "1/125", "1/250", "1/500", "1/1000", "1/2000", "1/4000", "1/8000"};
+const char* apertures[] = {"f/1", "f/1.2", "f/1.4", "f/1.8", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16", "f/22", "f/32"};
+const int   isoValues[] = {100, 200, 400, 800, 1600};
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define DEFAULT_ISO 400
+
+int shutterIndex = 12;   // 1/125
+int apertureIndex = 7;   // f/5.6
+int isoIndex = 2;        // ISO choice in the NEW ROLL screen (400)
+
+bool lastStates[6] = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};
+
+// Rolls
+#define MAX_ROLLS 48
+struct Roll {
+    char id[8];
+    int nextFrame;
+    int iso;
+    bool active;
 };
+Roll rolls[MAX_ROLLS];
+int rollCount = 0;
+int currentRoll = -1;
 
-const char* shutters[] = {
-    "1/30", "1/60", "1/125",
-    "1/250", "1/500", "1/1000"
-};
+// UI modes
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_NEW_ROLL };
+Mode mode = MODE_MAIN;
 
-const char* apertures[] = {
-    "f/2.8", "f/4", "f/5.6",
-    "f/8", "f/11", "f/16"
-};
+const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "END ROLL"};
+const int MENU_COUNT = 3;
+int menuIndex = 0;
+int pickIndex = 0;
 
-const int isoValues[] = {
-    100, 200, 400, 800, 1600
-};
+// ---------- Roll helpers ----------
 
-int shutterIndex = 2;
-int apertureIndex = 2;
-int isoIndex = 2;
+int findRoll(const char* id) {
+    for (int i = 0; i < rollCount; i++)
+        if (strcmp(rolls[i].id, id) == 0) return i;
+    return -1;
+}
 
-bool lastStates[6] = {
-    HIGH, HIGH, HIGH, HIGH, HIGH, HIGH
-};
+int addRoll(const char* id, int iso = DEFAULT_ISO) {
+    if (rollCount >= MAX_ROLLS) return -1;
+    strncpy(rolls[rollCount].id, id, 7);
+    rolls[rollCount].id[7] = '\0';
+    rolls[rollCount].nextFrame = 1;
+    rolls[rollCount].iso = iso;
+    rolls[rollCount].active = true;
+    return rollCount++;
+}
 
-void drawDisplay() {
-    display.clearBuffer();
+int activeCount() {
+    int n = 0;
+    for (int i = 0; i < rollCount; i++) if (rolls[i].active) n++;
+    return n;
+}
 
-    // Header
+// index into rolls[] of the nth active roll, or -1
+int nthActive(int n) {
+    for (int i = 0; i < rollCount; i++) {
+        if (rolls[i].active) {
+            if (n == 0) return i;
+            n--;
+        }
+    }
+    return -1;
+}
+
+// iso > 0 is written as a third column
+bool appendRollEvent(const char* id, const char* event, int iso = 0) {
+    if (!sdReady) return false;
+    File f = SD.open(ROLLS_FILE, FILE_APPEND);
+    if (!f) return false;
+    if (iso > 0) f.printf("%s,%s,%d\n", id, event, iso);
+    else         f.printf("%s,%s\n", id, event);
+    f.close();
+    return true;
+}
+
+bool createRoll(int iso) {
+    char id[8];
+    int n;
+    for (n = 1; n < 100; n++) {
+        snprintf(id, sizeof(id), "R%02d", n);
+        if (findRoll(id) < 0) break;
+    }
+    int idx = addRoll(id, iso);
+    if (idx < 0) return false;  // roll list full
+    if (!appendRollEvent(id, "started", iso)) Serial.println("ROLL EVENT NOT SAVED");
+    currentRoll = idx;
+    return true;
+}
+
+void endCurrentRoll() {
+    if (currentRoll < 0) return;
+    rolls[currentRoll].active = false;
+    if (!appendRollEvent(rolls[currentRoll].id, "ended"))
+        Serial.println("ROLL EVENT NOT SAVED");
+    currentRoll = nthActive(0);
+    if (currentRoll < 0) createRoll(isoValues[isoIndex]);  // always keep one roll open
+}
+
+// ---------- SD ----------
+
+bool initSD() {
+    SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+    if (!SD.begin(SD_CS)) return false;
+
+    if (!SD.exists(LOG_FILE)) {
+        File f = SD.open(LOG_FILE, FILE_WRITE);
+        if (!f) return false;
+        f.println("roll,frame,shutter,aperture,iso,uptime_ms");
+        f.close();
+    }
+    if (!SD.exists(ROLLS_FILE)) {
+        File f = SD.open(ROLLS_FILE, FILE_WRITE);
+        if (!f) return false;
+        f.println("roll,event,iso");
+        f.close();
+    }
+    return true;
+}
+
+// Rebuild roll list and frame counters from the card
+void loadRolls() {
+    char lastId[8] = "";
+
+    File f = SD.open(ROLLS_FILE, FILE_READ);
+    if (f) {
+        while (f.available()) {
+            String line = f.readStringUntil('\n');
+            line.trim();
+            int c = line.indexOf(',');
+            if (c < 1) continue;
+            String id = line.substring(0, c);
+            String rest = line.substring(c + 1);   // "started,400" or "ended"
+            if (id == "roll") continue;            // header
+
+            int c2 = rest.indexOf(',');
+            String ev = (c2 >= 0) ? rest.substring(0, c2) : rest;
+            int iso = (c2 >= 0) ? rest.substring(c2 + 1).toInt() : 0;
+            if (iso <= 0) iso = DEFAULT_ISO;       // older rolls had no ISO
+
+            int idx = findRoll(id.c_str());
+            if (ev == "started") {
+                if (idx < 0) addRoll(id.c_str(), iso);
+            } else if (ev == "ended" && idx >= 0) {
+                rolls[idx].active = false;
+            }
+        }
+        f.close();
+    }
+
+    f = SD.open(LOG_FILE, FILE_READ);
+    if (f) {
+        while (f.available()) {
+            String line = f.readStringUntil('\n');
+            line.trim();
+            int c1 = line.indexOf(',');
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c1 < 1 || c2 < 0) continue;
+            String id = line.substring(0, c1);
+            int frame = line.substring(c1 + 1, c2).toInt();
+            if (frame < 1) continue;  // header or junk
+            int idx = findRoll(id.c_str());
+            if (idx < 0) idx = addRoll(id.c_str());
+            if (idx < 0) continue;
+            if (frame >= rolls[idx].nextFrame) rolls[idx].nextFrame = frame + 1;
+            strncpy(lastId, id.c_str(), 7);
+            lastId[7] = '\0';
+        }
+        f.close();
+    }
+
+    // Resume the roll you last shot, if it's still open
+    int idx = findRoll(lastId);
+    if (idx >= 0 && rolls[idx].active) currentRoll = idx;
+}
+
+void ensureRoll() {
+    if (currentRoll < 0 || !rolls[currentRoll].active) currentRoll = nthActive(0);
+    if (currentRoll < 0) createRoll(isoValues[isoIndex]);
+}
+
+bool logFrame() {
+    if (!sdReady || currentRoll < 0) return false;
+
+    File f = SD.open(LOG_FILE, FILE_APPEND);
+    if (!f) return false;
+
+    f.printf("%s,%d,%s,%s,%d,%lu\n",
+             rolls[currentRoll].id,
+             rolls[currentRoll].nextFrame,
+             shutters[shutterIndex],
+             apertures[apertureIndex],
+             rolls[currentRoll].iso,
+             millis());
+    f.close();
+    return true;
+}
+
+// ---------- Display ----------
+
+// Title plus rule; the rule stops at the right-column divider (x=106)
+void drawHeader(const char* title) {
     display.setFont(u8g2_font_6x10_tf);
-    display.drawStr(0, 9, "FILM EXPOSURE LOGGER");
-    display.drawHLine(0, 12, 128);
+    display.drawStr(0, 9, title);
+    display.drawHLine(0, 12, 106);
+}
 
-    // Frame number
-    char frameText[20];
-    sprintf(frameText, "FRAME %03d", frameNumber);
+// Arrow glyphs drawn as small triangles (cx = center x)
+void drawArrow(char dir, int cx) {
+    if (dir == 'L') display.drawTriangle(cx - 3, 58, cx + 2, 55, cx + 2, 61);
+    if (dir == 'R') display.drawTriangle(cx + 3, 58, cx - 2, 55, cx - 2, 61);
+    if (dir == 'U') display.drawTriangle(cx - 3, 61, cx + 3, 61, cx, 55);
+    if (dir == 'D') display.drawTriangle(cx - 3, 55, cx + 3, 55, cx, 61);
+}
 
-    display.setFont(u8g2_font_ncenB14_tr);
-    display.drawStr(0, 31, frameText);
+// Draw a word one letter per line (y = baseline of the first letter)
+void drawVertical(const char* word, int x, int y) {
+    char s[2] = {0, 0};
+    for (int i = 0; word[i]; i++) {
+        s[0] = word[i];
+        display.drawStr(x, y + i * 7, s);
+    }
+}
 
-    // Exposure settings
+// top/bottom = labels for buttons 5 and 6
+// allArrows = true on the main screen (4 arrows), false in menus (up/down only)
+void drawControls(const char* top, const char* bottom, bool allArrows) {
+    if (allArrows) {
+        drawArrow('L', 13);
+        drawArrow('R', 39);
+    }
+    drawArrow('D', 65);
+    drawArrow('U', 91);
+
+    // Right column: full-height divider, separator, labels
+    display.drawVLine(106, 0, 64);
+    display.drawHLine(106, 32, 22);
+    display.setFont(u8g2_font_5x7_tf);
+    drawVertical(top, 114, 9);
+
+    // Two-letter labels (OK) sit one letter lower than four-letter ones (SHOT)
+    int bottomY = (strlen(bottom) == 2) ? 48 : 41;
+    drawVertical(bottom, 114, bottomY);
+}
+
+void drawMain() {
+    drawHeader("FILM LOGGER");
+
+    char frameText[28];
+    snprintf(frameText, sizeof(frameText), "Shot %02d / Roll %s",
+             rolls[currentRoll].nextFrame, rolls[currentRoll].id + 1);
+    display.setFont(u8g2_font_6x13B_tf);
+    display.drawStr(0, 26, frameText);
+
+    // Setting labels
+    display.setFont(u8g2_font_5x7_tf);
+    display.drawStr(6, 37, "SHTR");
+    display.drawStr(44, 37, "APTR");
+    display.drawStr(81, 37, "ISO");
+
+    // Setting values
     display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(0, 48, shutters[shutterIndex]);
+    display.drawStr(39, 48, apertures[apertureIndex]);
 
-    display.drawStr(0, 43, "SHUTTER");
-    display.drawStr(47, 43, "APERTURE");
-    display.drawStr(100, 43, "ISO");
+    // ISO comes from the roll and can't be edited here
+    char isoText[8];
+    sprintf(isoText, "%d", rolls[currentRoll].iso);
+    display.drawStr(80, 48, isoText);
 
+    // Selection underline (shutter or aperture only)
+    display.drawHLine(selectedSetting == 0 ? 0 : 39, 50, 36);
+
+    drawControls("MENU", "SHOT", true);
+}
+
+void drawMenu() {
+    drawHeader("MENU");
     display.setFont(u8g2_font_6x10_tf);
-    display.drawStr(0, 55, shutters[shutterIndex]);
-    display.drawStr(53, 55, apertures[apertureIndex]);
+    for (int i = 0; i < MENU_COUNT; i++) {
+        int y = 23 + i * 9;
+        if (i == menuIndex) display.drawStr(0, y, ">");
+        display.drawStr(10, y, menuItems[i]);
+    }
+    drawControls("BACK", "OK", false);
+}
+
+void drawPickRoll() {
+    drawHeader("SWITCH ROLL");
+    display.setFont(u8g2_font_6x10_tf);
+    int n = activeCount();
+    int top = pickIndex > 3 ? pickIndex - 3 : 0;
+    for (int row = 0; row < 4 && top + row < n; row++) {
+        int i = nthActive(top + row);
+        int y = 23 + row * 9;
+        char line[24];
+        sprintf(line, "%s %d FR%03d%s", rolls[i].id, rolls[i].iso, rolls[i].nextFrame,
+                i == currentRoll ? " *" : "");
+        if (top + row == pickIndex) display.drawStr(0, y, ">");
+        display.drawStr(10, y, line);
+    }
+    drawControls("BACK", "OK", false);
+}
+
+void drawConfirmEnd() {
+    drawHeader("END ROLL");
+    display.setFont(u8g2_font_6x10_tf);
+    char line[24];
+    sprintf(line, "End %s?", rolls[currentRoll].id);
+    display.drawStr(0, 32, line);
+    display.drawStr(0, 46, "OK = YES");
+    display.drawStr(0, 56, "BACK = CANCEL");
+    drawControls("BACK", "OK", false);
+}
+
+void drawNewRoll() {
+    drawHeader("NEW ROLL");
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(0, 26, "FILM ISO");
 
     char isoText[8];
     sprintf(isoText, "%d", isoValues[isoIndex]);
-    display.drawStr(100, 55, isoText);
+    display.setFont(u8g2_font_ncenB14_tr);
+    display.drawStr(0, 46, isoText);
 
-    // Selection indicator
-    display.drawHLine(
-        selectedSetting == 0 ? 0 :
-        selectedSetting == 1 ? 53 : 100,
-        57,
-        selectedSetting == 0 ? 35 :
-        selectedSetting == 1 ? 35 : 20
-    );
+    drawControls("BACK", "OK", false);
+}
 
+void drawDisplay() {
+    display.clearBuffer();
+    switch (mode) {
+        case MODE_MAIN:        drawMain(); break;
+        case MODE_MENU:        drawMenu(); break;
+        case MODE_PICK_ROLL:   drawPickRoll(); break;
+        case MODE_CONFIRM_END: drawConfirmEnd(); break;
+        case MODE_NEW_ROLL:    drawNewRoll(); break;
+    }
     display.sendBuffer();
 }
 
+// ---------- Input ----------
+
 void changeSetting(int direction) {
-    if (selectedSetting == 0) {
-        shutterIndex += direction;
-        shutterIndex = constrain(shutterIndex, 0, 5);
-    }
+    if (selectedSetting == 0) shutterIndex  = constrain(shutterIndex + direction, 0, (int)COUNT(shutters) - 1);
+    if (selectedSetting == 1) apertureIndex = constrain(apertureIndex + direction, 0, (int)COUNT(apertures) - 1);
+}
 
-    if (selectedSetting == 1) {
-        apertureIndex += direction;
-        apertureIndex = constrain(apertureIndex, 0, 5);
-    }
-
-    if (selectedSetting == 2) {
-        isoIndex += direction;
-        isoIndex = constrain(isoIndex, 0, 4);
+void handleMain(int i) {
+    if (i == 0 || i == 1) selectedSetting = (selectedSetting == 0) ? 1 : 0;   // toggle shutter/aperture
+    if (i == 2) changeSetting(-1);
+    if (i == 3) changeSetting(1);
+    if (i == 4) { mode = MODE_MENU; menuIndex = 0; }   // MENU
+    if (i == 5) {                                      // SHOT
+        bool ok = logFrame();
+        Serial.println(ok ? "FRAME LOGGED" : "LOG FAILED");
+        rolls[currentRoll].nextFrame++;
     }
 }
+
+void handleMenu(int i) {
+    if (i == 4) mode = MODE_MAIN;                                       // BACK
+    if (i == 2) menuIndex = (menuIndex + 1) % MENU_COUNT;               // down
+    if (i == 3) menuIndex = (menuIndex + MENU_COUNT - 1) % MENU_COUNT;  // up
+    if (i == 5) {                                                       // OK
+        if (menuIndex == 0) {                       // SWITCH ROLL
+            mode = MODE_PICK_ROLL;
+            pickIndex = 0;
+            for (int n = 0; n < activeCount(); n++)
+                if (nthActive(n) == currentRoll) pickIndex = n;
+        } else if (menuIndex == 1) {                // NEW ROLL
+            mode = MODE_NEW_ROLL;
+        } else {                                    // END ROLL
+            mode = MODE_CONFIRM_END;
+        }
+    }
+}
+
+void handlePickRoll(int i) {
+    int n = activeCount();
+    if (i == 4) mode = MODE_MENU;                       // BACK
+    if (i == 2) pickIndex = (pickIndex + 1) % n;        // down
+    if (i == 3) pickIndex = (pickIndex + n - 1) % n;    // up
+    if (i == 5) {                                       // OK
+        currentRoll = nthActive(pickIndex);
+        mode = MODE_MAIN;
+    }
+}
+
+void handleConfirmEnd(int i) {
+    if (i == 4) mode = MODE_MENU;                       // BACK = cancel
+    if (i == 5) {                                       // OK = end the roll
+        endCurrentRoll();
+        mode = MODE_MAIN;
+    }
+}
+
+void handleNewRoll(int i) {
+    if (i == 4) mode = MODE_MENU;                                       // BACK = cancel
+    if (i == 2) isoIndex = constrain(isoIndex - 1, 0, (int)COUNT(isoValues) - 1);  // down
+    if (i == 3) isoIndex = constrain(isoIndex + 1, 0, (int)COUNT(isoValues) - 1);  // up
+    if (i == 5) {                                                       // OK = create
+        createRoll(isoValues[isoIndex]);
+        mode = MODE_MAIN;
+    }
+}
+
+void handleButton(int i) {
+    switch (mode) {
+        case MODE_MAIN:        handleMain(i); break;
+        case MODE_MENU:        handleMenu(i); break;
+        case MODE_PICK_ROLL:   handlePickRoll(i); break;
+        case MODE_CONFIRM_END: handleConfirmEnd(i); break;
+        case MODE_NEW_ROLL:    handleNewRoll(i); break;
+    }
+}
+
+// ---------- Arduino ----------
 
 void setup() {
     Serial.begin(115200);
@@ -122,60 +462,27 @@ void setup() {
     pinMode(BUTTON_6, INPUT_PULLUP);
 
     Wire.begin(OLED_SDA, OLED_SCL);
-
     display.setI2CAddress(0x3C * 2);
     display.begin();
 
-    drawDisplay();
+    sdReady = initSD();
+    Serial.println(sdReady ? "SD OK" : "SD FAILED");
+    if (sdReady) loadRolls();
+    ensureRoll();
 
+    drawDisplay();
     Serial.println("FILM EXPOSURE LOGGER READY");
 }
 
 void loop() {
-    int pins[] = {
-        BUTTON_1, BUTTON_2, BUTTON_3,
-        BUTTON_4, BUTTON_5, BUTTON_6
-    };
+    int pins[] = {BUTTON_1, BUTTON_2, BUTTON_3, BUTTON_4, BUTTON_5, BUTTON_6};
 
     for (int i = 0; i < 6; i++) {
         bool currentState = digitalRead(pins[i]);
-
         if (currentState == LOW && lastStates[i] == HIGH) {
-
-            if (i == 0) {
-                selectedSetting--;
-                if (selectedSetting < 0) selectedSetting = 2;
-            }
-
-            if (i == 1) {
-                selectedSetting++;
-                if (selectedSetting > 2) selectedSetting = 0;
-            }
-
-            if (i == 2) {
-                changeSetting(-1);
-            }
-
-            if (i == 3) {
-                changeSetting(1);
-            }
-
-            if (i == 4) {
-                Serial.println("SELECT PRESSED");
-            }
-
-            if (i == 5) {
-                Serial.println("FRAME RECORDED");
-
-                frameNumber++;
-
-                Serial.print("Next frame: ");
-                Serial.println(frameNumber);
-            }
-
+            handleButton(i);
             drawDisplay();
         }
-
         lastStates[i] = currentState;
     }
 
