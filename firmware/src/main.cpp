@@ -44,19 +44,63 @@ bool lastStates[6] = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};
 
 // Rolls
 #define MAX_ROLLS 48
+#define NICK_LEN 12
 struct Roll {
     char id[8];
     int nextFrame;
     int iso;
     bool active;
+    char nick[NICK_LEN + 1];
 };
+
 Roll rolls[MAX_ROLLS];
 int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_NEW_ROLL };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_NEW_ROLL, MODE_NICKNAME };
 Mode mode = MODE_MAIN;
+
+// Roll nickname entry (no commas, so the CSV can't break)
+const char NICK_CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./";
+#define NICK_CHARS_COUNT ((int)sizeof(NICK_CHARS) - 1)
+char nickBuf[NICK_LEN + 1];
+int nickCursor = 0;
+
+void initNickEntry() {
+    memset(nickBuf, ' ', NICK_LEN);
+    nickBuf[NICK_LEN] = '\0';
+    nickCursor = 0;
+}
+
+bool nickIsBlank() {
+    for (int i = 0; i < NICK_LEN; i++) if (nickBuf[i] != ' ') return false;
+    return true;
+}
+
+// Copy of the nickname without trailing spaces (out must hold NICK_LEN + 1)
+void getTrimmedNick(char* out) {
+    int n = NICK_LEN;
+    while (n > 0 && nickBuf[n - 1] == ' ') n--;
+    memcpy(out, nickBuf, n);
+    out[n] = '\0';
+}
+
+// Hold-to-repeat (UP/DOWN only)
+#define REPEAT_DELAY_MS   400   // hold this long before repeating starts
+#define REPEAT_SLOW_MS    150   // interval for the first repeats
+#define REPEAT_FAST_MS     60   // interval once you've held a while
+#define REPEAT_ACCEL_AFTER  8   // number of slow repeats before speeding up
+
+unsigned long nextRepeatAt[6] = {0, 0, 0, 0, 0, 0};
+int repeatCount[6] = {0, 0, 0, 0, 0, 0};
+
+// Only buttons 3 and 4 (index 2 and 3), and only on screens that clamp at the ends.
+// SHOT, MENU, OK and BACK never repeat, so SHOT can't double-log a frame.
+bool isRepeatable(int i) {
+    if (i != 2 && i != 3) return false;
+    return mode == MODE_MAIN || mode == MODE_NEW_ROLL || mode == MODE_NICKNAME;
+}
 
 const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "END ROLL"};
 const int MENU_COUNT = 3;
@@ -71,13 +115,15 @@ int findRoll(const char* id) {
     return -1;
 }
 
-int addRoll(const char* id, int iso = DEFAULT_ISO) {
+int addRoll(const char* id, int iso = DEFAULT_ISO, const char* nick = "") {
     if (rollCount >= MAX_ROLLS) return -1;
     strncpy(rolls[rollCount].id, id, 7);
     rolls[rollCount].id[7] = '\0';
     rolls[rollCount].nextFrame = 1;
     rolls[rollCount].iso = iso;
     rolls[rollCount].active = true;
+    strncpy(rolls[rollCount].nick, nick, NICK_LEN);
+    rolls[rollCount].nick[NICK_LEN] = '\0';
     return rollCount++;
 }
 
@@ -98,27 +144,28 @@ int nthActive(int n) {
     return -1;
 }
 
-// iso > 0 is written as a third column
-bool appendRollEvent(const char* id, const char* event, int iso = 0) {
+// iso > 0 is written as a third column, a non-empty nick as a fourth
+bool appendRollEvent(const char* id, const char* event, int iso = 0, const char* nick = "") {
     if (!sdReady) return false;
     File f = SD.open(ROLLS_FILE, FILE_APPEND);
     if (!f) return false;
-    if (iso > 0) f.printf("%s,%s,%d\n", id, event, iso);
-    else         f.printf("%s,%s\n", id, event);
+    if (iso > 0 && nick[0]) f.printf("%s,%s,%d,%s\n", id, event, iso, nick);
+    else if (iso > 0)       f.printf("%s,%s,%d\n", id, event, iso);
+    else                    f.printf("%s,%s\n", id, event);
     f.close();
     return true;
 }
 
-bool createRoll(int iso) {
+bool createRoll(int iso, const char* nick = "") {
     char id[8];
     int n;
     for (n = 1; n < 100; n++) {
         snprintf(id, sizeof(id), "R%02d", n);
         if (findRoll(id) < 0) break;
     }
-    int idx = addRoll(id, iso);
+    int idx = addRoll(id, iso, nick);
     if (idx < 0) return false;  // roll list full
-    if (!appendRollEvent(id, "started", iso)) Serial.println("ROLL EVENT NOT SAVED");
+    if (!appendRollEvent(id, "started", iso, nick)) Serial.println("ROLL EVENT NOT SAVED");
     currentRoll = idx;
     return true;
 }
@@ -147,7 +194,7 @@ bool initSD() {
     if (!SD.exists(ROLLS_FILE)) {
         File f = SD.open(ROLLS_FILE, FILE_WRITE);
         if (!f) return false;
-        f.println("roll,event,iso");
+        f.println("roll,event,iso, nickname");
         f.close();
     }
     return true;
@@ -173,9 +220,15 @@ void loadRolls() {
             int iso = (c2 >= 0) ? rest.substring(c2 + 1).toInt() : 0;
             if (iso <= 0) iso = DEFAULT_ISO;       // older rolls had no ISO
 
+            String nick = "";
+            if (c2 >= 0) {
+                int c3 = rest.indexOf(',', c2 + 1);
+                if (c3 >= 0) nick = rest.substring(c3 + 1);   // older rows have no nickname
+            }
+
             int idx = findRoll(id.c_str());
             if (ev == "started") {
-                if (idx < 0) addRoll(id.c_str(), iso);
+                if (idx < 0) addRoll(id.c_str(), iso, nick.c_str());
             } else if (ev == "ended" && idx >= 0) {
                 rolls[idx].active = false;
             }
@@ -279,7 +332,7 @@ void drawControls(const char* top, const char* bottom, bool allArrows) {
 }
 
 void drawMain() {
-    drawHeader("FILM LOGGER");
+    drawHeader(rolls[currentRoll].nick[0] ? rolls[currentRoll].nick : "FILM LOGGER");
 
     char frameText[28];
     snprintf(frameText, sizeof(frameText), "Shot %02d / Roll %s",
@@ -329,8 +382,12 @@ void drawPickRoll() {
         int i = nthActive(top + row);
         int y = 23 + row * 9;
         char line[24];
-        sprintf(line, "%s %d FR%03d%s", rolls[i].id, rolls[i].iso, rolls[i].nextFrame,
-                i == currentRoll ? " *" : "");
+        if (rolls[i].nick[0])
+            snprintf(line, sizeof(line), "%s %.9s%s", rolls[i].id, rolls[i].nick,
+                    i == currentRoll ? " *" : "");
+        else
+            sprintf(line, "%s %d FR%03d%s", rolls[i].id, rolls[i].iso, rolls[i].nextFrame,
+                    i == currentRoll ? " *" : "");
         if (top + row == pickIndex) display.drawStr(0, y, ">");
         display.drawStr(10, y, line);
     }
@@ -358,7 +415,20 @@ void drawNewRoll() {
     display.setFont(u8g2_font_ncenB14_tr);
     display.drawStr(0, 46, isoText);
 
-    drawControls("BACK", "OK", false);
+    drawControls("BACK", "NEXT", false);
+}
+
+void drawNickname() {
+    drawHeader("ROLL NAME");
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(0, 34, nickBuf);
+    display.drawHLine(nickCursor * 6, 36, 6);        // cursor under the current letter
+
+    display.setFont(u8g2_font_5x7_tf);
+    display.drawStr(0, 44, "L/R MOVE  U/D CHANGE");
+    display.drawStr(0, 52, nickIsBlank() ? "OK = SKIP" : "OK = SAVE");
+
+    drawControls("BACK", "OK", true);                // all four arrows
 }
 
 void drawDisplay() {
@@ -369,9 +439,12 @@ void drawDisplay() {
         case MODE_PICK_ROLL:   drawPickRoll(); break;
         case MODE_CONFIRM_END: drawConfirmEnd(); break;
         case MODE_NEW_ROLL:    drawNewRoll(); break;
+        case MODE_NICKNAME:    drawNickname(); break;
     }
     display.sendBuffer();
 }
+
+
 
 // ---------- Input ----------
 
@@ -402,10 +475,12 @@ void handleMenu(int i) {
             pickIndex = 0;
             for (int n = 0; n < activeCount(); n++)
                 if (nthActive(n) == currentRoll) pickIndex = n;
-        } else if (menuIndex == 1) {                // NEW ROLL
-            mode = MODE_NEW_ROLL;
-        } else {                                    // END ROLL
-            mode = MODE_CONFIRM_END;
+        }       else if (menuIndex == 1) {                // NEW ROLL
+                    initNickEntry();
+                    mode = MODE_NEW_ROLL; 
+        }
+                else {                                    // END ROLL
+                    mode = MODE_CONFIRM_END;
         }
     }
 }
@@ -433,8 +508,23 @@ void handleNewRoll(int i) {
     if (i == 4) mode = MODE_MENU;                                       // BACK = cancel
     if (i == 2) isoIndex = constrain(isoIndex - 1, 0, (int)COUNT(isoValues) - 1);  // down
     if (i == 3) isoIndex = constrain(isoIndex + 1, 0, (int)COUNT(isoValues) - 1);  // up
-    if (i == 5) {                                                       // OK = create
-        createRoll(isoValues[isoIndex]);
+    if (i == 5) mode = MODE_NICKNAME;           // OK = next   
+}
+
+void handleNickname(int i) {
+    if (i == 0) nickCursor = constrain(nickCursor - 1, 0, NICK_LEN - 1);   // left
+    if (i == 1) nickCursor = constrain(nickCursor + 1, 0, NICK_LEN - 1);   // right
+    if (i == 2 || i == 3) {                                                 // down / up
+        const char* p = strchr(NICK_CHARS, nickBuf[nickCursor]);
+        int idx = p ? (int)(p - NICK_CHARS) : 0;
+        idx = (idx + (i == 3 ? 1 : NICK_CHARS_COUNT - 1)) % NICK_CHARS_COUNT;
+        nickBuf[nickCursor] = NICK_CHARS[idx];
+    }
+    if (i == 4) mode = MODE_NEW_ROLL;                                       // BACK to ISO
+    if (i == 5) {                                                           // OK = create
+        char nick[NICK_LEN + 1];
+        getTrimmedNick(nick);
+        createRoll(isoValues[isoIndex], nick);
         mode = MODE_MAIN;
     }
 }
@@ -446,8 +536,10 @@ void handleButton(int i) {
         case MODE_PICK_ROLL:   handlePickRoll(i); break;
         case MODE_CONFIRM_END: handleConfirmEnd(i); break;
         case MODE_NEW_ROLL:    handleNewRoll(i); break;
+        case MODE_NICKNAME: handleNickname(i); break;
     }
 }
+
 
 // ---------- Arduino ----------
 
@@ -465,6 +557,8 @@ void setup() {
     display.setI2CAddress(0x3C * 2);
     display.begin();
 
+    display.setBusClock(400000);
+
     sdReady = initSD();
     Serial.println(sdReady ? "SD OK" : "SD FAILED");
     if (sdReady) loadRolls();
@@ -476,13 +570,27 @@ void setup() {
 
 void loop() {
     int pins[] = {BUTTON_1, BUTTON_2, BUTTON_3, BUTTON_4, BUTTON_5, BUTTON_6};
+    unsigned long now = millis();
 
     for (int i = 0; i < 6; i++) {
         bool currentState = digitalRead(pins[i]);
+
         if (currentState == LOW && lastStates[i] == HIGH) {
+            // New press
             handleButton(i);
             drawDisplay();
+            repeatCount[i] = 0;
+            nextRepeatAt[i] = now + REPEAT_DELAY_MS;
+        } else if (currentState == LOW && isRepeatable(i) &&
+                   (long)(now - nextRepeatAt[i]) >= 0) {
+            // Held down: repeat
+            handleButton(i);
+            drawDisplay();
+            repeatCount[i]++;
+            nextRepeatAt[i] = now + (repeatCount[i] >= REPEAT_ACCEL_AFTER
+                                     ? REPEAT_FAST_MS : REPEAT_SLOW_MS);
         }
+
         lastStates[i] = currentState;
     }
 
