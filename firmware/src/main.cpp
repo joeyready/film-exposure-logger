@@ -32,7 +32,7 @@ int selectedSetting = 0;   // 0 = shutter, 1 = aperture (ISO is set per roll)
 
 const char* shutters[]  = {"30s", "15s", "8s", "4s", "2s", "1s", "1/2", "1/4", "1/8", "1/15", "1/30", "1/60", "1/125", "1/250", "1/500", "1/1000", "1/2000", "1/4000", "1/8000"};
 const char* apertures[] = {"f/1", "f/1.2", "f/1.4", "f/1.8", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16", "f/22", "f/32"};
-const int   isoValues[] = {100, 200, 400, 800, 1600};
+const int   isoValues[] = {50, 100, 200, 400, 800, 1600, 3200};
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define DEFAULT_ISO 400
 

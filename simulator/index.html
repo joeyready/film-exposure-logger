@@ -1,23 +1,16 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Film Logger Simulator v0.3</title>
+  <title>Film Logger Simulator v0.5</title>
   <style>
     :root {
-      --bg: #151515;
-      --panel: #242424;
       --screen: #000;
       --white: #f4f4f4;
       --muted: #aaa;
-      --line: #555;
     }
-
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     body {
       margin: 0;
@@ -29,10 +22,7 @@
       color: var(--white);
       font-family: system-ui, sans-serif;
     }
-
-    .app {
-      width: min(100%, 900px);
-    }
+    .app { width: min(100%, 720px); }
 
     .device {
       background: linear-gradient(145deg, #303030, #171717);
@@ -41,146 +31,53 @@
       padding: clamp(14px, 3vw, 28px);
       box-shadow: 0 24px 70px #0009;
     }
-
     .device-layout {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 88px;
-      gap: 14px;
+      gap: 0 14px;
       align-items: stretch;
     }
 
-    .main-area {
-      min-width: 0;
-    }
-
+    /* 128x64 OLED. All content is positioned in display pixels (see js). */
     .screen {
-      aspect-ratio: 128 / 64;
+      grid-column: 1;
+      grid-row: 1;
+      aspect-ratio: 2 / 1;
       width: 100%;
-      min-height: 190px;
       background: var(--screen);
       border: 3px solid #444;
       border-radius: 10px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      font-family: "Courier New", monospace;
+      position: relative;
       overflow: hidden;
-    }
-
-    .screen-header,
-    .screen-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: clamp(10px, 1.8vw, 15px);
-      white-space: nowrap;
-    }
-
-    .screen-header {
-      border-bottom: 1px solid #777;
-      padding-bottom: 6px;
-    }
-
-    .screen-footer {
-      border-top: 1px solid #777;
-      padding-top: 6px;
-    }
-
-    .exposure {
-      display: grid;
-      grid-template-columns: 1fr 1fr 1fr;
-      gap: 5px;
-      align-items: center;
-      padding: 8px 0;
-    }
-
-    .setting {
-      min-width: 0;
-      text-align: center;
-      padding: 5px 2px;
-      border: 1px solid transparent;
-      border-radius: 2px;
-    }
-
-    .setting .value {
-      display: block;
-      font-size: clamp(12px, 2.5vw, 22px);
-      font-weight: bold;
-      white-space: nowrap;
-    }
-
-    .setting .label {
-      display: block;
-      margin-top: 3px;
-      font-size: clamp(7px, 1.3vw, 11px);
-      color: var(--muted);
-      letter-spacing: .03em;
-    }
-
-    .setting.selected {
-      color: #000;
-      background: var(--white);
-      border-color: var(--white);
-    }
-
-    .setting.selected .label {
-      color: #222;
-    }
-
-    .film-info {
-      font-size: clamp(8px, 1.5vw, 13px);
-      text-align: center;
-      min-width: 0;
-    }
-
-    /* Button labels are part of the display UI, not the device body. */
-    .button-labels {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
-      padding: 7px 2px 2px;
-    }
-
-    .button-labels button,
-    .side-label {
-      font: inherit;
+      container-type: inline-size;
+      font-family: "Courier New", monospace;
       color: var(--white);
-      background: transparent;
-      border: 0;
-      padding: 3px 0;
-      font-size: clamp(8px, 1.5vw, 12px);
-      letter-spacing: .04em;
-      cursor: pointer;
-      text-align: center;
     }
+    .screen .t {
+      position: absolute;
+      line-height: 1;
+      white-space: pre;
+    }
+    .screen .ln { position: absolute; background: var(--white); }
 
-    .button-labels button:focus-visible,
-    .side-label:focus-visible {
-      outline: 1px solid var(--white);
-      outline-offset: 2px;
+    /* Screen on the left, MENU/SHOT buttons on the right, arrow buttons underneath.
+       Rows: 1 = screen + side buttons (same height), 2 = arrow buttons. */
+    .bottom-buttons {
+      grid-column: 1;
+      position: relative;
+      height: clamp(44px, 9vw, 66px);
+      margin: 0 3px;               /* match the screen's 3px border */
     }
-
-    .side-controls {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      justify-content: space-around;
-      align-items: stretch;
+    /* Centers at 13/39/65/91 of 128 px: the same x as the arrows drawn on the OLED */
+    .bottom-button {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
     }
-
-    .side-control {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 5px;
-    }
-
-    .side-label {
-      width: 100%;
-      font-size: clamp(9px, 1.4vw, 12px);
-    }
+    .bottom-button:nth-child(1) { left: calc(13 / 128 * 100%); }
+    .bottom-button:nth-child(2) { left: calc(39 / 128 * 100%); }
+    .bottom-button:nth-child(3) { left: calc(65 / 128 * 100%); }
+    .bottom-button:nth-child(4) { left: calc(91 / 128 * 100%); }
 
     .physical-button {
       width: 58px;
@@ -193,77 +90,81 @@
       cursor: pointer;
       transition: transform .08s, box-shadow .08s;
     }
-
     .physical-button:active {
       transform: translateY(2px);
       box-shadow: inset 0 2px 4px #000;
     }
-
-    .bottom-buttons {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
-      padding-top: 10px;
+    .physical-button:focus-visible {
+      outline: 2px solid var(--white);
+      outline-offset: 2px;
     }
-
-    .bottom-button {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-    }
-
     .bottom-button .physical-button {
       width: clamp(38px, 8vw, 62px);
       height: clamp(38px, 8vw, 62px);
     }
 
+    /* Two equal halves, matching the MENU and SHOT blocks on the screen */
+    .side-controls {
+      grid-column: 2;
+      grid-row: 1;
+      display: grid;
+      grid-template-rows: 1fr 1fr;
+      justify-items: center;
+      align-items: center;
+      padding: 3px 0;              /* match the screen's 3px border */
+    }
+
     .feedback {
       min-height: 24px;
-      margin: 12px 2px 0;
+      margin: 14px 2px 0;
       color: #bbb;
       font-size: 13px;
     }
-
     .help {
       color: #aaa;
       font-size: 13px;
       line-height: 1.6;
-      margin-top: 18px;
+      margin-top: 14px;
+    }
+
+    .logs { margin-top: 18px; display: grid; gap: 10px; }
+    .log h2 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #ccc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .log button {
+      font: inherit;
+      font-size: 12px;
+      color: var(--white);
+      background: #2a2a2a;
+      border: 1px solid #555;
+      border-radius: 6px;
+      padding: 3px 10px;
+      cursor: pointer;
+    }
+    .log pre {
+      margin: 0;
+      padding: 10px;
+      background: #0a0a0a;
+      border: 1px solid #333;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #ccc;
+      max-height: 150px;
+      overflow: auto;
     }
 
     @media (max-width: 480px) {
-      body {
-        padding: 10px;
-      }
-
-      .device {
-        padding: 10px;
-        border-radius: 18px;
-      }
-
-      .device-layout {
-        grid-template-columns: minmax(0, 1fr) 58px;
-        gap: 7px;
-      }
-
-      .screen {
-        min-height: 160px;
-        padding: 7px;
-      }
-
-      .physical-button {
-        width: 43px;
-        height: 43px;
-      }
-
-      .exposure {
-        gap: 1px;
-      }
-
-      .screen-header,
-      .screen-footer {
-        gap: 4px;
-      }
+      body { padding: 10px; }
+      .device { padding: 10px; border-radius: 18px; }
+      .device-layout { grid-template-columns: minmax(0, 1fr) 58px; gap: 0 7px; }
+      .physical-button { width: 43px; height: 43px; }
     }
   </style>
 </head>
@@ -272,215 +173,378 @@
   <main class="app">
     <div class="device">
       <div class="device-layout">
-        <section class="main-area">
-          <div class="screen" aria-label="Film logger display">
-            <div class="screen-header">
-              <span>FRAME <span id="frame">01</span></span>
-              <span id="clock">--:--</span>
-              <span>BAT ▰▰▰</span>
-            </div>
+        <div class="screen" id="screen" role="img" aria-label="Film logger display"></div>
 
-            <div class="exposure">
-              <div class="setting selected" id="shutterField">
-                <span class="value" id="shutter">1/250</span>
-                <span class="label">SHUTTER</span>
-              </div>
-
-              <div class="setting" id="apertureField">
-                <span class="value" id="aperture">f/5.6</span>
-                <span class="label">APERTURE</span>
-              </div>
-
-              <div class="setting" id="isoField">
-                <span class="value" id="iso">400</span>
-                <span class="label">ISO</span>
-              </div>
-            </div>
-
-            <div class="screen-footer">
-              <span class="film-info" id="film">ILFORD HP5+</span>
-              <span id="frameCount">01 / 36</span>
-            </div>
-          </div>
-
-          <!-- These labels represent text rendered on the OLED. -->
-          <nav class="button-labels" aria-label="Directional controls">
-            <button type="button" data-action="left">◀ LEFT</button>
-            <button type="button" data-action="right">RIGHT ▶</button>
-            <button type="button" data-action="up">▲ UP</button>
-            <button type="button" data-action="down">▼ DOWN</button>
-          </nav>
-
-          <!-- Unlabeled physical buttons below their on-screen labels. -->
-          <div class="bottom-buttons" aria-label="Physical directional buttons">
-            <div class="bottom-button">
-              <button class="physical-button" type="button" data-action="left" aria-label="Left"></button>
-            </div>
-            <div class="bottom-button">
-              <button class="physical-button" type="button" data-action="right" aria-label="Right"></button>
-            </div>
-            <div class="bottom-button">
-              <button class="physical-button" type="button" data-action="up" aria-label="Up"></button>
-            </div>
-            <div class="bottom-button">
-              <button class="physical-button" type="button" data-action="down" aria-label="Down"></button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Labels sit beside the side buttons, not on the enclosure. -->
         <aside class="side-controls" aria-label="Side controls">
-          <div class="side-control">
-            <button class="side-label" type="button" data-action="select">SELECT</button>
-            <button class="physical-button" type="button" data-action="select" aria-label="Select"></button>
-          </div>
-
-          <div class="side-control">
-            <button class="side-label" type="button" data-action="shot">SHOT</button>
-            <button class="physical-button" type="button" data-action="shot" aria-label="Shot"></button>
-          </div>
+          <button class="physical-button" type="button" data-action="b5" aria-label="Menu or back (button 5)"></button>
+          <button class="physical-button" type="button" data-action="b6" aria-label="Shot or OK (button 6)"></button>
         </aside>
+
+        <div class="bottom-buttons" aria-label="Directional buttons">
+          <div class="bottom-button"><button class="physical-button" type="button" data-action="left" aria-label="Left"></button></div>
+          <div class="bottom-button"><button class="physical-button" type="button" data-action="right" aria-label="Right"></button></div>
+          <div class="bottom-button"><button class="physical-button" type="button" data-action="down" aria-label="Down"></button></div>
+          <div class="bottom-button"><button class="physical-button" type="button" data-action="up" aria-label="Up"></button></div>
+        </div>
       </div>
     </div>
 
     <p class="feedback" id="feedback" role="status">
-      READY — SHUTTER selected. LEFT/RIGHT selects a field; UP/DOWN changes its value.
+      READY — Shutter selected. LEFT/RIGHT switches Shutter/Aperture; UP/DOWN changes the value.
     </p>
 
     <div class="help">
-      <strong>Controls:</strong> LEFT / RIGHT selects a setting.
-      UP / DOWN changes its value. SELECT shows setting help.
-      SHOT records a simulated frame and advances the counter.
-      Keyboard: arrow keys, Enter for SELECT, Space for SHOT.
+      <strong>Controls:</strong> LEFT / RIGHT toggles Shutter and Aperture. UP / DOWN changes the value.
+      Hold UP or DOWN to scroll values faster. MENU opens the menu (BACK in menus). SHOT logs a frame (OK in menus).
+      NEW ROLL sets the ISO, then NEXT lets you name the roll (L/R moves the cursor, U/D changes the letter, OK with a blank name skips it).<br>
+      <strong>Keyboard:</strong> arrow keys, Enter or Space = SHOT/OK, Esc or M = MENU/BACK.
+    </div>
+
+    <div class="logs">
+      <div class="log">
+        <h2>exposures.csv <button type="button" id="dlExposures">Download</button></h2>
+        <pre id="exposuresLog"></pre>
+      </div>
+      <div class="log">
+        <h2>rolls.csv <button type="button" id="dlRolls">Download</button></h2>
+        <pre id="rollsLog"></pre>
+      </div>
     </div>
   </main>
 
   <script>
     const $ = (id) => document.getElementById(id);
 
-    const state = {
-      frame: 1,
-      rollLength: 36,
-      selected: "shutter",
-      shutterIndex: 3,
-      apertureIndex: 5,
-      isoIndex: 2,
-      shutterValues: [
-        "B", "8s", "4s", "2s", "1s", "1/2", "1/4", "1/25", "1/60", "1/125", "1/250", "1/500",
-        "1/1000", "1/2000", "1/4000", "1/8000"
-      ],
-      apertureValues: [
-        "f/1.2", "f/1.4", "f/2", "f/2.8", "f/4", "f/5",
-        "f/5.6", "f/7.1", "f/8", "f/11", "f/16", "f/22", "f/45"
-      ],
-      isoValues: ["25", "50", "100", "200", "400", "800", "1600", "3200"]
-    };
+    // Values copied from firmware/src/main.cpp
+    const shutters  = ["30s","15s","8s","4s","2s","1s","1/2","1/4","1/8","1/15","1/30","1/60","1/125","1/250","1/500","1/1000","1/2000","1/4000","1/8000"];
+    const apertures = ["f/1","f/1.2","f/1.4","f/1.8","f/2","f/2.8","f/4","f/5.6","f/8","f/11","f/16","f/22","f/32"];
+    const isoValues = [50, 100, 160, 200, 400, 800, 1600, 3200];
+    const DEFAULT_ISO = 400;
+    const MAX_ROLLS = 48;
+    const menuItems = ["SWITCH ROLL", "NEW ROLL", "END ROLL"];
 
-    const fields = ["shutter", "aperture", "iso"];
+    // Nickname entry (no commas, so the CSV can't break)
+    const NICK_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./";
+    const NICK_LEN = 12;
+
+    // Hold-to-repeat (UP/DOWN only), same timings as firmware
+    const REPEAT_DELAY_MS = 400;
+    const REPEAT_SLOW_MS = 150;
+    const REPEAT_FAST_MS = 60;
+    const REPEAT_ACCEL_AFTER = 8;
+
+    const S = {
+      mode: "main",          // main | menu | pick | confirm | newroll | nickname
+      selectedSetting: 0,    // 0 shutter, 1 aperture
+      shutterIndex: 12,
+      apertureIndex: 7,
+      isoIndex: 4,
+      nickBuf: Array(NICK_LEN).fill(" "),
+      nickCursor: 0,
+      menuIndex: 0,
+      pickIndex: 0,
+      rolls: [],             // {id, nextFrame, iso, active}
+      currentRoll: -1,
+      exposures: ["roll,frame,shutter,aperture,iso,uptime_ms"],
+      rollEvents: ["roll,event,iso,nickname"]
+    };
+    const boot = performance.now();
+
+    // ---------- Roll helpers (mirror firmware) ----------
+    const findRoll = (id) => S.rolls.findIndex((r) => r.id === id);
+    const activeCount = () => S.rolls.filter((r) => r.active).length;
+    function nthActive(n) {
+      for (let i = 0; i < S.rolls.length; i++) {
+        if (S.rolls[i].active) { if (n === 0) return i; n--; }
+      }
+      return -1;
+    }
+    function initNickEntry() {
+      S.nickBuf = Array(NICK_LEN).fill(" ");
+      S.nickCursor = 0;
+    }
+    const nickIsBlank = () => S.nickBuf.every((c) => c === " ");
+    const trimmedNick = () => S.nickBuf.join("").replace(/ +$/, "");
+
+    function createRoll(iso, nick = "") {
+      if (S.rolls.length >= MAX_ROLLS) return false;
+      let id = "";
+      for (let n = 1; n < 100; n++) {
+        id = "R" + String(n).padStart(2, "0");
+        if (findRoll(id) < 0) break;
+      }
+      S.rolls.push({ id, nextFrame: 1, iso, active: true, nick });
+      S.currentRoll = S.rolls.length - 1;
+      S.rollEvents.push(nick ? `${id},started,${iso},${nick}` : `${id},started,${iso}`);
+      return true;
+    }
+    function endCurrentRoll() {
+      if (S.currentRoll < 0) return;
+      const r = S.rolls[S.currentRoll];
+      r.active = false;
+      S.rollEvents.push(`${r.id},ended`);
+      S.currentRoll = nthActive(0);
+      if (S.currentRoll < 0) createRoll(isoValues[S.isoIndex]); // always keep one roll open
+    }
+
+    // ---------- Display (128x64 pixel coordinates) ----------
+    const pctX = (x) => (x / 128 * 100) + "%";
+    const pctY = (y) => (y / 64 * 100) + "%";
+
+    // The OLED fonts are fixed-width cells (6x10 = 6px per character), so the
+    // text is sized by cell width. Courier cells are 0.6em wide.
+    // size = font height in display px; y = baseline.
+    const CELL_W  = { 7: 5, 8: 5, 10: 6, 13: 6, 14: 9 };
+    const STRETCH = { 7: 1.1, 8: 1, 10: 1.2, 13: 1.5, 14: 1.25 };
+    function txt(x, y, size, s, center) {
+      const cw = CELL_W[size] || 6;
+      const em = cw / 0.6;                       // font size in display px
+      const fs = em / 128 * 100;                 // -> cqw
+      const sy = STRETCH[size] || 1;
+      const weight = size === 13 ? "font-weight:bold;" : "";
+      const tf = (center ? "translateX(-50%) " : "") + `scaleY(${sy})`;
+      return `<span class="t" style="left:${pctX(x)};top:${pctY(y - em * 0.8)};font-size:${fs}cqw;${weight}transform-origin:${center ? "50%" : "0"} 80%;transform:${tf}">${s}</span>`;
+    }
+    const hline = (x, y, w) => `<div class="ln" style="left:${pctX(x)};top:${pctY(y)};width:${pctX(w)};height:max(1px,${100 / 64}%)"></div>`;
+    const vline = (x, y, h) => `<div class="ln" style="left:${pctX(x)};top:${pctY(y)};height:${pctY(h)};width:max(1px,${100 / 128}%)"></div>`;
+
+    function header(title) {
+      return txt(0, 9, 10, title) + hline(0, 12, 106);
+    }
+    function arrow(dir, cx) {
+      const g = { L: "◀", R: "▶", U: "▲", D: "▼" }[dir];
+      return txt(cx, 62, 8, g, true);
+    }
+    function vertical(word, x, y) {
+      let out = "";
+      for (let i = 0; i < word.length; i++) out += txt(x, y + i * 7, 7, word[i], true);
+      return out;
+    }
+    function controls(top, bottom, allArrows) {
+      let out = "";
+      if (allArrows) out += arrow("L", 13) + arrow("R", 39);
+      out += arrow("D", 65) + arrow("U", 91);
+      out += vline(106, 0, 64) + hline(106, 32, 22);
+      out += vertical(top, 117, 9);
+      out += vertical(bottom, 117, bottom.length === 2 ? 48 : 41);
+      return out;
+    }
+
+    function drawMain() {
+      const r = S.rolls[S.currentRoll];
+      let out = header(r.nick || "FILM LOGGER");
+      out += txt(0, 26, 13, `Shot ${String(r.nextFrame).padStart(2, "0")} / Roll ${r.id.slice(1)}`);
+      out += txt(6, 37, 7, "SHTR") + txt(44, 37, 7, "APTR") + txt(81, 37, 7, "ISO");
+      out += txt(0, 48, 10, shutters[S.shutterIndex]);
+      out += txt(39, 48, 10, apertures[S.apertureIndex]);
+      out += txt(80, 48, 10, String(r.iso));
+      out += hline(S.selectedSetting === 0 ? 0 : 39, 50, 36);
+      return out + controls("MENU", "SHOT", true);
+    }
+    function drawMenu() {
+      let out = header("MENU");
+      menuItems.forEach((item, i) => {
+        const y = 23 + i * 9;
+        if (i === S.menuIndex) out += txt(0, y, 10, "&gt;");
+        out += txt(10, y, 10, item);
+      });
+      return out + controls("BACK", "OK", false);
+    }
+    function drawPick() {
+      let out = header("SWITCH ROLL");
+      const n = activeCount();
+      const top = S.pickIndex > 3 ? S.pickIndex - 3 : 0;
+      for (let row = 0; row < 4 && top + row < n; row++) {
+        const i = nthActive(top + row);
+        const r = S.rolls[i];
+        const y = 23 + row * 9;
+        const mark = i === S.currentRoll ? " *" : "";
+        const line = r.nick
+          ? `${r.id} ${r.nick.slice(0, 9)}${mark}`
+          : `${r.id} ${r.iso} FR${String(r.nextFrame).padStart(3, "0")}${mark}`;
+        if (top + row === S.pickIndex) out += txt(0, y, 10, "&gt;");
+        out += txt(10, y, 10, line);
+      }
+      return out + controls("BACK", "OK", false);
+    }
+    function drawConfirm() {
+      let out = header("END ROLL");
+      out += txt(0, 32, 10, `End ${S.rolls[S.currentRoll].id}?`);
+      out += txt(0, 46, 10, "OK = YES") + txt(0, 56, 10, "BACK = CANCEL");
+      return out + controls("BACK", "OK", false);
+    }
+    function drawNewRoll() {
+      let out = header("NEW ROLL");
+      out += txt(0, 26, 10, "FILM ISO");
+      out += txt(0, 46, 14, String(isoValues[S.isoIndex]));
+      return out + controls("BACK", "NEXT", false);
+    }
+    function drawNickname() {
+      let out = header("ROLL NAME");
+      // one glyph per 6px cell so the cursor lines up like on the OLED
+      S.nickBuf.forEach((ch, i) => {
+        out += txt(i * 6 + 3, 34, 10, ch === " " ? "&nbsp;" : ch, true);
+      });
+      out += hline(S.nickCursor * 6, 36, 6);
+      out += txt(0, 44, 7, "L/R MOVE  U/D CHANGE");
+      out += txt(0, 52, 7, nickIsBlank() ? "OK = SKIP" : "OK = SAVE");
+      return out + controls("BACK", "OK", true);
+    }
 
     function render() {
-      $("frame").textContent = String(state.frame).padStart(2, "0");
-      $("frameCount").textContent =
-        `${String(state.frame).padStart(2, "0")} / ${state.rollLength}`;
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, newroll: drawNewRoll, nickname: drawNickname }[S.mode];
+      $("screen").innerHTML = draw();
+      $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
+      $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
+    }
+    const say = (msg) => { $("feedback").textContent = msg; };
 
-      $("shutter").textContent = state.shutterValues[state.shutterIndex];
-      $("aperture").textContent = state.apertureValues[state.apertureIndex];
-      $("iso").textContent = state.isoValues[state.isoIndex];
-
-      fields.forEach((field) => {
-        $(field + "Field").classList.toggle(
-          "selected",
-          state.selected === field
-        );
-      });
+    // ---------- Input (mirror firmware handlers) ----------
+    function changeSetting(d) {
+      if (S.selectedSetting === 0) S.shutterIndex = Math.min(Math.max(S.shutterIndex + d, 0), shutters.length - 1);
+      else S.apertureIndex = Math.min(Math.max(S.apertureIndex + d, 0), apertures.length - 1);
+      say(S.selectedSetting === 0
+        ? `Shutter set to ${shutters[S.shutterIndex]}.`
+        : `Aperture set to ${apertures[S.apertureIndex]}.`);
     }
 
-    function cycleField(direction) {
-      const index = fields.indexOf(state.selected);
-      state.selected = fields[
-        (index + direction + fields.length) % fields.length
-      ];
-      render();
-      $("feedback").textContent =
-        `READY — ${state.selected.toUpperCase()} selected. Use UP/DOWN to change value.`;
+    function handleMain(a) {
+      if (a === "left" || a === "right") {
+        S.selectedSetting = S.selectedSetting === 0 ? 1 : 0;
+        say(`${S.selectedSetting === 0 ? "Shutter" : "Aperture"} selected. UP/DOWN changes the value.`);
+      } else if (a === "down") changeSetting(-1);
+      else if (a === "up") changeSetting(1);
+      else if (a === "b5") { S.mode = "menu"; S.menuIndex = 0; say("MENU — choose an item and press OK."); }
+      else if (a === "b6") {
+        const r = S.rolls[S.currentRoll];
+        S.exposures.push(`${r.id},${r.nextFrame},${shutters[S.shutterIndex]},${apertures[S.apertureIndex]},${r.iso},${Math.round(performance.now() - boot)}`);
+        say(`FRAME LOGGED — ${r.id} frame ${r.nextFrame}, ${shutters[S.shutterIndex]}, ${apertures[S.apertureIndex]}, ISO ${r.iso}.`);
+        r.nextFrame++;
+      }
     }
-
-    function changeValue(direction) {
-      const key = state.selected + "Index";
-      const valuesKey = state.selected + "Values";
-      const values = state[valuesKey];
-
-      state[key] = (state[key] + direction + values.length) % values.length;
-
-      render();
-      $("feedback").textContent =
-        `${state.selected.toUpperCase()} set to ${$(state.selected).textContent}.`;
+    function handleMenu(a) {
+      const n = menuItems.length;
+      if (a === "b5") S.mode = "main";
+      else if (a === "down") S.menuIndex = (S.menuIndex + 1) % n;
+      else if (a === "up") S.menuIndex = (S.menuIndex + n - 1) % n;
+      else if (a === "b6") {
+        if (S.menuIndex === 0) {
+          S.mode = "pick";
+          S.pickIndex = 0;
+          for (let k = 0; k < activeCount(); k++) if (nthActive(k) === S.currentRoll) S.pickIndex = k;
+        } else if (S.menuIndex === 1) { initNickEntry(); S.mode = "newroll"; }
+        else S.mode = "confirm";
+      }
     }
-
-    function action(name) {
-      if (name === "left") {
-        cycleField(-1);
-      } else if (name === "right") {
-        cycleField(1);
-      } else if (name === "up") {
-        changeValue(1);
-      } else if (name === "down") {
-        changeValue(-1);
-      } else if (name === "select") {
-        $("feedback").textContent =
-          `SELECTED: ${state.selected.toUpperCase()}. Use LEFT/RIGHT for fields and UP/DOWN for values.`;
-      } else if (name === "shot") {
-        if (state.frame > state.rollLength) {
-          $("feedback").textContent = "ROLL COMPLETE — start a new roll to continue.";
-          return;
+    function handlePick(a) {
+      const n = activeCount();
+      if (a === "b5") S.mode = "menu";
+      else if (a === "down") S.pickIndex = (S.pickIndex + 1) % n;
+      else if (a === "up") S.pickIndex = (S.pickIndex + n - 1) % n;
+      else if (a === "b6") {
+        S.currentRoll = nthActive(S.pickIndex);
+        S.mode = "main";
+        say(`Switched to ${S.rolls[S.currentRoll].id}.`);
+      }
+    }
+    function handleConfirm(a) {
+      if (a === "b5") S.mode = "menu";
+      else if (a === "b6") {
+        const id = S.rolls[S.currentRoll].id;
+        endCurrentRoll();
+        S.mode = "main";
+        say(`Ended ${id}. Now on ${S.rolls[S.currentRoll].id}.`);
+      }
+    }
+    function handleNewRoll(a) {
+      if (a === "b5") S.mode = "menu";
+      else if (a === "down") S.isoIndex = Math.max(S.isoIndex - 1, 0);
+      else if (a === "up") S.isoIndex = Math.min(S.isoIndex + 1, isoValues.length - 1);
+      else if (a === "b6") S.mode = "nickname"; // NEXT
+    }
+    function handleNickname(a) {
+      if (a === "left") S.nickCursor = Math.max(S.nickCursor - 1, 0);
+      else if (a === "right") S.nickCursor = Math.min(S.nickCursor + 1, NICK_LEN - 1);
+      else if (a === "up" || a === "down") {
+        let idx = NICK_CHARS.indexOf(S.nickBuf[S.nickCursor]);
+        if (idx < 0) idx = 0;
+        const n = NICK_CHARS.length;
+        idx = (idx + (a === "up" ? 1 : n - 1)) % n;
+        S.nickBuf[S.nickCursor] = NICK_CHARS[idx];
+      }
+      else if (a === "b5") S.mode = "newroll"; // BACK to ISO
+      else if (a === "b6") {
+        const nick = trimmedNick();
+        if (createRoll(isoValues[S.isoIndex], nick)) {
+          say(`Started ${S.rolls[S.currentRoll].id} at ISO ${isoValues[S.isoIndex]}${nick ? ` — "${nick}"` : ""}.`);
         }
-
-        const loggedFrame = state.frame;
-        $("feedback").textContent =
-          `SHOT ${String(loggedFrame).padStart(2, "0")} — ${state.shutterValues[state.shutterIndex]}, ${state.apertureValues[state.apertureIndex]}, ISO ${state.isoValues[state.isoIndex]}. Demo only; not saved to CSV.`;
-
-        if (state.frame < state.rollLength) {
-          state.frame++;
-        } else {
-          state.frame = state.rollLength + 1;
-        }
-
-        render();
+        S.mode = "main";
       }
     }
 
-    document.querySelectorAll("[data-action]").forEach((button) => {
-      button.addEventListener("click", () => action(button.dataset.action));
-    });
+    function action(a) {
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, newroll: handleNewRoll, nickname: handleNickname }[S.mode])(a);
+      render();
+    }
 
-    document.addEventListener("keydown", (event) => {
-      if (event.repeat) return;
+    // ---------- Hold-to-repeat (mirrors firmware isRepeatable) ----------
+    // Only UP/DOWN, and only on screens that clamp at the ends.
+    // SHOT, MENU, OK and BACK never repeat, so SHOT can't double-log a frame.
+    const isRepeatable = (a) =>
+      (a === "up" || a === "down") && ["main", "newroll", "nickname"].includes(S.mode);
 
-      const keyActions = {
-        ArrowLeft: "left",
-        ArrowRight: "right",
-        ArrowUp: "up",
-        ArrowDown: "down",
-        Enter: "select",
-        " ": "shot"
+    let hold = null; // { key, timer, count }
+    function stopHold() {
+      if (hold) { clearTimeout(hold.timer); hold = null; }
+    }
+    function startHold(a, key) {
+      stopHold();
+      action(a);
+      if (!isRepeatable(a)) return;
+      const h = { key, count: 0, timer: null };
+      const tick = () => {
+        if (hold !== h || !isRepeatable(a)) return stopHold();
+        action(a);
+        h.count++;
+        h.timer = setTimeout(tick, h.count >= REPEAT_ACCEL_AFTER ? REPEAT_FAST_MS : REPEAT_SLOW_MS);
       };
-
-      const name = keyActions[event.key];
-      if (name) {
-        event.preventDefault();
-        action(name);
-      }
-    });
-
-    function updateClock() {
-      $("clock").textContent = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false
-      });
+      h.timer = setTimeout(tick, REPEAT_DELAY_MS);
+      hold = h;
     }
 
-    updateClock();
+    document.querySelectorAll("[data-action]").forEach((b) => {
+      b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        startHold(b.dataset.action, "pointer");
+      });
+    });
+    ["pointerup", "pointercancel"].forEach((ev) => window.addEventListener(ev, stopHold));
+    window.addEventListener("blur", stopHold);
+
+    const keyMap = {
+      ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+      Enter: "b6", " ": "b6", Escape: "b5", m: "b5", M: "b5"
+    };
+    document.addEventListener("keydown", (e) => {
+      if (e.repeat) { if (keyMap[e.key]) e.preventDefault(); return; }
+      const a = keyMap[e.key];
+      if (a) { e.preventDefault(); startHold(a, e.key); }
+    });
+    document.addEventListener("keyup", (e) => {
+      if (hold && hold.key === e.key) stopHold();
+    });
+
+    function download(name, lines) {
+      const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+    }
+    $("dlExposures").addEventListener("click", () => download("exposures.csv", S.exposures));
+    $("dlRolls").addEventListener("click", () => download("rolls.csv", S.rollEvents));
+
+    // Boot: one roll always open (firmware ensureRoll)
+    createRoll(DEFAULT_ISO);
     render();
   </script>
 </body>
