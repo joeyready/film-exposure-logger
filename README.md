@@ -1,0 +1,87 @@
+# Film Exposure Logger
+
+A handheld ESP32 device for recording the settings of each film frame you shoot. Dial in shutter speed and aperture, press SHOT, and the frame is saved to an SD card as CSV.
+
+The repo also includes a browser-based simulator of the interface.
+
+## Features
+
+- Logs roll, frame number, shutter, aperture, ISO and device uptime
+- Tracks multiple rolls, each with its own ISO and frame counter
+- Optional roll nicknames (up to 12 characters)
+- Restores rolls and frame counts from the SD card at startup
+- Hold UP or DOWN to scroll values, with acceleration
+
+## Hardware
+
+- ESP32 development board (`esp32dev`)
+- 128×64 SSD1309 OLED (I2C, address `0x3C`)
+- SD card module (SPI) and a FAT32-formatted card
+- Six momentary push buttons
+
+### Wiring
+
+| Part | Signal | GPIO |
+|---|---|---|
+| OLED | SDA / SCL | 21 / 22 |
+| SD | CS / SCK / MISO / MOSI | 5 / 18 / 19 / 23 |
+| Button 1 | Left | 13 |
+| Button 2 | Right | 14 |
+| Button 3 | Down | 25 |
+| Button 4 | Up | 26 |
+| Button 5 | Menu / Back | 27 |
+| Button 6 | Shot / OK | 32 |
+
+Buttons use the internal pull-ups, so wire each one between its GPIO and ground.
+
+## Build and flash
+
+Install [PlatformIO](https://platformio.org/), then run:
+
+```bash
+cd firmware
+pio run --target upload
+pio device monitor
+```
+
+The U8g2 display library is installed automatically.
+
+## Using the logger
+
+| Button | Main screen | Menus |
+|---|---|---|
+| Left / Right | Switch between shutter and aperture | Move the cursor (roll name only) |
+| Up / Down | Change the value | Move through options |
+| Menu / Back | Open the menu | Go back |
+| Shot / OK | Log the frame | Confirm |
+
+The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name) and **End Roll**.
+
+## Data files
+
+`exposures.csv` has one row per logged frame:
+
+```
+roll,frame,shutter,aperture,iso,uptime_ms
+```
+
+`rolls.csv` records when rolls start and end. Columns are roll, event, ISO and nickname; the last two are only written where they apply.
+
+`uptime_ms` is the time since the device powered on, not the date or time of day.
+
+## Simulator
+
+Open `simulator/index.html` in a browser. It needs no build step, keeps data in memory only and does not connect to the device. See [`simulator/README.md`](simulator/README.md) for keyboard controls and deployment.
+
+## Project structure
+
+```
+firmware/
+  src/main.cpp      Application code
+  test/             Standalone button and SD card test sketches
+  platformio.ini    Build configuration
+simulator/
+  index.html        Browser prototype
+```
+
+To run a test sketch, temporarily replace the contents of `src/main.cpp` with it and upload.
