@@ -127,6 +127,17 @@
       margin-top: 14px;
     }
 
+    .community {
+      margin-top: 14px;
+      font-size: 13px;
+      color: #aaa;
+    }
+    .community a {
+      color: var(--white);
+      text-underline-offset: 3px;
+    }
+    .community[hidden] { display: none; }
+
     .logs { margin-top: 18px; display: grid; gap: 10px; }
     .log h2 {
       margin: 0 0 6px;
@@ -200,6 +211,10 @@
       <strong>Keyboard:</strong> arrow keys, Enter or Space = SHOT/OK, Esc or M = MENU/BACK.
     </div>
 
+    <p class="community" id="community" hidden>
+      Questions or feedback? <a id="discordLink" href="#" target="_blank" rel="noopener">Join the Discord</a>
+    </p>
+
     <div class="logs">
       <div class="log">
         <h2>exposures.csv <button type="button" id="dlExposures">Download</button></h2>
@@ -215,10 +230,18 @@
   <script>
     const $ = (id) => document.getElementById(id);
 
+    // Paste your permanent Discord invite here (e.g. "https://discord.gg/xxxxxxx").
+    // While this is empty, the Discord line stays hidden.
+    const DISCORD_URL = "https://discord.gg/RmkJYFDvf";
+    if (DISCORD_URL) {
+      $("discordLink").href = DISCORD_URL;
+      $("community").hidden = false;
+    }
+
     // Values copied from firmware/src/main.cpp
     const shutters  = ["30s","15s","8s","4s","2s","1s","1/2","1/4","1/8","1/15","1/30","1/60","1/125","1/250","1/500","1/1000","1/2000","1/4000","1/8000"];
     const apertures = ["f/1","f/1.2","f/1.4","f/1.8","f/2","f/2.8","f/4","f/5.6","f/8","f/11","f/16","f/22","f/32"];
-    const isoValues = [50, 100, 160, 200, 400, 800, 1600, 3200];
+    const isoValues = [100, 200, 400, 800, 1600];
     const DEFAULT_ISO = 400;
     const MAX_ROLLS = 48;
     const menuItems = ["SWITCH ROLL", "NEW ROLL", "END ROLL"];
@@ -238,7 +261,7 @@
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 12,
       apertureIndex: 7,
-      isoIndex: 4,
+      isoIndex: 2,
       nickBuf: Array(NICK_LEN).fill(" "),
       nickCursor: 0,
       menuIndex: 0,
