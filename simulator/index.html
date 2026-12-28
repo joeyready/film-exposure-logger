@@ -126,6 +126,9 @@
       line-height: 1.6;
       margin-top: 14px;
     }
+    .help ul { margin: 6px 0 0; padding-left: 18px; }
+    .help li { margin-bottom: 2px; }
+    .help b { color: var(--white); font-weight: 600; }
 
     .community {
       margin-top: 14px;
@@ -205,11 +208,17 @@
     </p>
 
     <div class="help">
-      <strong>Controls:</strong> LEFT / RIGHT toggles Shutter and Aperture. UP / DOWN changes the value.
-      Hold UP or DOWN to scroll values faster. MENU opens the menu (BACK in menus). SHOT logs a frame (OK in menus).
-      NEW ROLL sets the ISO, then NEXT lets you name the roll (L/R moves the cursor, U/D changes the letter, OK with a blank name skips it).<br>
-      <strong>Keyboard:</strong> arrow keys, Enter or Space = SHOT/OK, Esc or M = MENU/BACK.
-    </div>
+    <strong>Controls</strong>
+    <ul>
+      <li><b>Left / Right:</b> switch between Shutter and Aperture</li>
+      <li><b>Up / Down:</b> change the value (hold to scroll faster)</li>
+      <li><b>Menu:</b> open the menu, or go back</li>
+      <li><b>Shot:</b> log a frame, or confirm (OK)</li>
+      <li><b>New roll:</b> set ISO, press NEXT, then name it (blank skips)</li>
+      <li><b>Naming:</b> Left / Right moves the cursor, Up / Down changes the letter</li>
+      <li><b>Keyboard:</b> arrows, Enter or Space = Shot/OK, Esc or M = Menu/Back</li>
+    </ul>
+  </div>
 
     <p class="community" id="community" hidden>
       Questions or feedback? <a id="discordLink" href="#" target="_blank" rel="noopener">Join the Discord</a>
