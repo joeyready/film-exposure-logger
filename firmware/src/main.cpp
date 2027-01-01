@@ -3,6 +3,7 @@
 #include <U8g2lib.h>
 #include <SPI.h>
 #include <SD.h>
+#include <vector>
 
 // OLED
 #define OLED_SDA 21
@@ -17,9 +18,10 @@ U8G2_SSD1309_128X64_NONAME0_F_HW_I2C display(U8G2_R0, U8X8_PIN_NONE);
 #define SD_MOSI 23
 const char* LOG_FILE   = "/exposures.csv";
 const char* ROLLS_FILE = "/rolls.csv";
-const char* LOG_TMP    = "/exposures.tmp";   // used while undoing a shot
+const char* LOG_TMP    = "/exposures.tmp";   // used while rewriting the log
 const char* LOG_BAK    = "/exposures.bak";
 bool sdReady = false;
+bool cardLoaded = false;   // rolls have been read from a card since power-on
 
 // Buttons
 #define BUTTON_1 13  // left
@@ -46,6 +48,7 @@ bool lastStates[6] = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};
 
 // Rolls
 #define MAX_ROLLS 48
+#define MAX_FRAMES 99   // per roll
 #define NICK_LEN 12
 struct Roll {
     char id[8];
@@ -60,7 +63,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -68,9 +71,11 @@ const char NICK_CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./";
 #define NICK_CHARS_COUNT ((int)sizeof(NICK_CHARS) - 1)
 char nickBuf[NICK_LEN + 1];
 int nickCursor = 0;
+bool editingNick = false;   // true = editing the current roll, false = naming a new one
 
-void initNickEntry() {
+void initNickEntry(const char* nick = "") {
     memset(nickBuf, ' ', NICK_LEN);
+    memcpy(nickBuf, nick, min(strlen(nick), (size_t)NICK_LEN));
     nickBuf[NICK_LEN] = '\0';
     nickCursor = 0;
 }
@@ -101,14 +106,39 @@ int repeatCount[6] = {0, 0, 0, 0, 0, 0};
 // SHOT, MENU, OK and BACK never repeat, so SHOT can't double-log a frame.
 bool isRepeatable(int i) {
     if (i != 2 && i != 3) return false;
-    return mode == MODE_MAIN || mode == MODE_NEW_ROLL || mode == MODE_NICKNAME;
+    return mode == MODE_MAIN || mode == MODE_NEW_ROLL || mode == MODE_NICKNAME ||
+           mode == MODE_VIEW_SHOTS || mode == MODE_EDIT_SHOT;
 }
 
-const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "END ROLL", "UNDO LAST SHOT"};
-const int MENU_COUNT = 4;
+const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT"};
+const int MENU_COUNT = 6;
+const int MENU_PAGE_SIZE = 4;
 int menuIndex = 0;
 int pickIndex = 0;
+// Shown at random when a shot can't be saved (17 characters max)
+const char* saveFailedJokes[] = {"NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"};
+int jokeIndex = 0;
+unsigned long shotTime = 0;   // uptime when SHOT was pressed
+
 bool undoFailed = false;   // shows an error on the undo screen
+
+// REVIEW ROLL: the current roll's saved shots, oldest first
+#define SHOT_ROWS 4        // rows visible at once
+struct ShotRow {
+    int frame;
+    char shutter[8];
+    char aperture[8];
+};
+std::vector<ShotRow> shots;
+int shotCursor = 0;        // selected shot
+int shotTop = 0;           // first visible shot
+bool shotsFailed = false;  // the log couldn't be read
+
+// Editing a saved shot. An index of -1 keeps a logged value that isn't in our lists.
+int editSetting = 0;       // 0 = shutter, 1 = aperture
+int editShutter = -1;
+int editAperture = -1;
+bool editFailed = false;   // the change couldn't be saved
 
 // ---------- Roll helpers ----------
 
@@ -130,6 +160,8 @@ int addRoll(const char* id, int iso = DEFAULT_ISO, const char* nick = "") {
     return rollCount++;
 }
 
+bool rollFull(int i) { return rolls[i].nextFrame > MAX_FRAMES; }
+
 int activeCount() {
     int n = 0;
     for (int i = 0; i < rollCount; i++) if (rolls[i].active) n++;
@@ -147,8 +179,11 @@ int nthActive(int n) {
     return -1;
 }
 
+bool remountCard();
+
 // iso > 0 is written as a third column, a non-empty nick as a fourth
 bool appendRollEvent(const char* id, const char* event, int iso = 0, const char* nick = "") {
+    if (cardLoaded && !sdReady) remountCard();   // the card may be back after a failure
     if (!sdReady) return false;
     File f = SD.open(ROLLS_FILE, FILE_APPEND);
     if (!f) return false;
@@ -173,6 +208,17 @@ bool createRoll(int iso, const char* nick = "") {
     return true;
 }
 
+// Change the current roll's nickname (blank removes it)
+void renameCurrentRoll(const char* nick) {
+    if (currentRoll < 0) return;
+    Roll& r = rolls[currentRoll];
+    if (strcmp(r.nick, nick) == 0) return;   // unchanged
+    strncpy(r.nick, nick, NICK_LEN);
+    r.nick[NICK_LEN] = '\0';
+    if (!appendRollEvent(r.id, "renamed", r.iso, r.nick))
+        Serial.println("ROLL EVENT NOT SAVED");
+}
+
 void endCurrentRoll() {
     if (currentRoll < 0) return;
     rolls[currentRoll].active = false;
@@ -188,7 +234,7 @@ bool initSD() {
     SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
     if (!SD.begin(SD_CS)) return false;
 
-    // Power was lost in the middle of an undo: put the original log back
+    // Power was lost in the middle of a log rewrite: put the original log back
     if (!SD.exists(LOG_FILE) && SD.exists(LOG_BAK) && !SD.rename(LOG_BAK, LOG_FILE)) return false;
 
     if (!SD.exists(LOG_FILE)) {
@@ -235,6 +281,12 @@ void loadRolls() {
             int idx = findRoll(id.c_str());
             if (ev == "started") {
                 if (idx < 0) addRoll(id.c_str(), iso, nick.c_str());
+            } else if (ev == "renamed") {
+                if (idx < 0) addRoll(id.c_str(), iso, nick.c_str());
+                else {
+                    strncpy(rolls[idx].nick, nick.c_str(), NICK_LEN);
+                    rolls[idx].nick[NICK_LEN] = '\0';
+                }
             } else if (ev == "ended" && idx >= 0) {
                 rolls[idx].active = false;
             }
@@ -263,6 +315,8 @@ void loadRolls() {
         f.close();
     }
 
+    cardLoaded = true;
+
     // Resume the roll you last shot, if it's still open
     int idx = findRoll(lastId);
     if (idx >= 0 && rolls[idx].active) currentRoll = idx;
@@ -273,25 +327,57 @@ void ensureRoll() {
     if (currentRoll < 0) createRoll(isoValues[isoIndex]);
 }
 
-bool logFrame() {
-    if (!sdReady || currentRoll < 0) return false;
+// Mount the card again after a failure
+bool remountCard() {
+    SD.end();
+    sdReady = initSD();
+    if (sdReady && !cardLoaded) {
+        // First card since power-on: use its rolls, so this shot can't be
+        // logged over frames that are already on it
+        rollCount = 0;
+        currentRoll = -1;
+        loadRolls();
+        ensureRoll();
+    }
+    return sdReady;
+}
 
-    File f = SD.open(LOG_FILE, FILE_APPEND);
+bool logEndsWith(const String& text) {
+    File f = SD.open(LOG_FILE, FILE_READ);
     if (!f) return false;
+    bool ok = f.size() >= text.length() && f.seek(f.size() - text.length());
+    for (size_t i = 0; ok && i < text.length(); i++) ok = f.read() == (uint8_t)text[i];
+    f.close();
+    return ok;
+}
 
-    f.printf("%s,%d,%s,%s,%d,%lu\n",
+// Save the current shot. True only once the row has been read back from the card.
+bool logFrame() {
+    if (!sdReady || currentRoll < 0 || !SD.exists(LOG_FILE)) return false;
+
+    char buf[80];
+    snprintf(buf, sizeof(buf), "%s,%d,%s,%s,%d,%lu\n",
              rolls[currentRoll].id,
              rolls[currentRoll].nextFrame,
              shutters[shutterIndex],
              apertures[apertureIndex],
              rolls[currentRoll].iso,
-             millis());
+             shotTime);
+    String row = buf;
+    if (logEndsWith(row)) return true;   // an earlier try did get through
+
+    // If a failed write left half a row behind, start on a fresh line
+    bool freshLine = logEndsWith("\n");
+    File f = SD.open(LOG_FILE, FILE_APPEND);
+    if (!f) return false;
+    if (!freshLine) f.print("\n");
+    f.print(row);
     f.close();
-    return true;
+    return logEndsWith(row);
 }
 
-// Copy the log to LOG_TMP, leaving out the bytes in [cutStart, cutEnd)
-bool copyLogWithout(size_t cutStart, size_t cutEnd) {
+// Copy the log to LOG_TMP with the bytes in [cutStart, cutEnd) replaced
+bool copyLogReplacing(size_t cutStart, size_t cutEnd, const String& replacement) {
     File in = SD.open(LOG_FILE, FILE_READ);
     if (!in) return false;
     File out = SD.open(LOG_TMP, FILE_WRITE);
@@ -304,7 +390,7 @@ bool copyLogWithout(size_t cutStart, size_t cutEnd) {
     while (ok && pos < size) {
         if (pos == cutStart) {
             pos = cutEnd;
-            ok = in.seek(pos);
+            ok = out.print(replacement) == replacement.length() && in.seek(pos);
             continue;
         }
         size_t want = min(sizeof(buf), (pos < cutStart ? cutStart : size) - pos);
@@ -319,14 +405,14 @@ bool copyLogWithout(size_t cutStart, size_t cutEnd) {
     // Check what actually reached the card before the original is replaced
     File check = SD.open(LOG_TMP, FILE_READ);
     if (!check) return false;
-    ok = check.size() == size - (cutEnd - cutStart);
+    ok = check.size() == size - (cutEnd - cutStart) + replacement.length();
     check.close();
     return ok;
 }
 
-// Remove the last row for this roll and frame. True if the row is gone,
-// including when it was never saved in the first place.
-bool deleteLoggedFrame(const char* id, int frame) {
+// Rewrite the last row for this roll and frame with new settings, or delete
+// it if shutter is null. Deleting a row that was never saved counts as success.
+bool rewriteLoggedFrame(const char* id, int frame, const char* shutter, const char* aperture) {
     File f = SD.open(LOG_FILE, FILE_READ);
     if (!f) return false;
 
@@ -334,6 +420,7 @@ bool deleteLoggedFrame(const char* id, int frame) {
     snprintf(prefix, sizeof(prefix), "%s,%d,", id, frame);
     bool found = false;
     size_t cutStart = 0, cutEnd = 0;
+    String oldRow;
     while (f.available()) {
         size_t start = f.position();
         String line = f.readStringUntil('\n');
@@ -341,14 +428,24 @@ bool deleteLoggedFrame(const char* id, int frame) {
             found = true;
             cutStart = start;
             cutEnd = f.position();
+            oldRow = line;
         }
     }
     bool readAll = f.position() == f.size();
     f.close();
     if (!readAll) return false;
-    if (!found) return true;
+    if (!found) return shutter == nullptr;
 
-    if (!copyLogWithout(cutStart, cutEnd)) return false;
+    String newRow = "";
+    if (shutter) {
+        // Keep everything after the aperture (ISO and uptime) as it was
+        int c3 = oldRow.indexOf(',', strlen(prefix));
+        int c4 = (c3 < 0) ? -1 : oldRow.indexOf(',', c3 + 1);
+        if (c4 < 0) return false;
+        newRow = String(prefix) + shutter + "," + aperture + oldRow.substring(c4);
+        if (cutEnd - cutStart > oldRow.length()) newRow += "\n";
+    }
+    if (!copyLogReplacing(cutStart, cutEnd, newRow)) return false;
 
     // Swap the files, keeping the original until the new one is in place
     if (SD.exists(LOG_BAK)) SD.remove(LOG_BAK);
@@ -366,10 +463,73 @@ bool deleteLoggedFrame(const char* id, int frame) {
 bool undoLastShot() {
     if (currentRoll < 0 || rolls[currentRoll].nextFrame <= 1) return false;
     Roll& r = rolls[currentRoll];
-    // Without a card nothing was saved, so only the counter needs undoing
-    if (sdReady && !deleteLoggedFrame(r.id, r.nextFrame - 1)) return false;
+    // If no card has been used yet nothing was saved, so only the counter needs undoing
+    if (cardLoaded && !sdReady && !remountCard()) return false;
+    if (cardLoaded && !rewriteLoggedFrame(r.id, r.nextFrame - 1, nullptr, nullptr)) return false;
     r.nextFrame--;
     return true;
+}
+
+// Select a shot (clamped to the list) and scroll just enough to show it
+void selectShot(int n) {
+    shotCursor = max(0, min(n, (int)shots.size() - 1));
+    if (shotCursor < shotTop) shotTop = shotCursor;
+    if (shotCursor >= shotTop + SHOT_ROWS) shotTop = shotCursor - SHOT_ROWS + 1;
+}
+
+// Read the current roll's shots from the card
+void loadShots() {
+    shots.clear();
+    shotsFailed = true;
+    if (cardLoaded && !sdReady) remountCard();
+    if (!sdReady || currentRoll < 0) return;
+    File f = SD.open(LOG_FILE, FILE_READ);
+    if (!f) return;
+
+    char prefix[12];
+    snprintf(prefix, sizeof(prefix), "%s,", rolls[currentRoll].id);
+    while (f.available()) {
+        String line = f.readStringUntil('\n');
+        if (!line.startsWith(prefix)) continue;
+        // roll,frame,shutter,aperture,iso,uptime_ms
+        int c1 = line.indexOf(',');
+        int c2 = line.indexOf(',', c1 + 1);
+        int c3 = line.indexOf(',', c2 + 1);
+        int c4 = line.indexOf(',', c3 + 1);
+        if (c2 < 0 || c3 < 0 || c4 < 0) continue;
+        ShotRow s;
+        s.frame = line.substring(c1 + 1, c2).toInt();
+        if (s.frame < 1) continue;
+        snprintf(s.shutter, sizeof(s.shutter), "%s", line.substring(c2 + 1, c3).c_str());
+        snprintf(s.aperture, sizeof(s.aperture), "%s", line.substring(c3 + 1, c4).c_str());
+        shots.push_back(s);
+    }
+    shotsFailed = f.position() != f.size();
+    f.close();
+    if (shotsFailed) shots.clear();
+}
+
+int indexOfValue(const char* const* list, int count, const char* value) {
+    for (int i = 0; i < count; i++) if (strcmp(list[i], value) == 0) return i;
+    return -1;
+}
+
+ShotRow& selectedShot() { return shots[shotCursor]; }
+const char* editedShutter()  { return editShutter < 0 ? selectedShot().shutter : shutters[editShutter]; }
+const char* editedAperture() { return editAperture < 0 ? selectedShot().aperture : apertures[editAperture]; }
+
+void startShotEdit() {
+    editSetting = 0;
+    editFailed = false;
+    editShutter  = indexOfValue(shutters, COUNT(shutters), selectedShot().shutter);
+    editAperture = indexOfValue(apertures, COUNT(apertures), selectedShot().aperture);
+}
+
+bool saveShotEdit() {
+    const ShotRow& s = selectedShot();
+    if (strcmp(editedShutter(), s.shutter) == 0 && strcmp(editedAperture(), s.aperture) == 0)
+        return true;   // unchanged
+    return sdReady && rewriteLoggedFrame(rolls[currentRoll].id, s.frame, editedShutter(), editedAperture());
 }
 
 // ---------- Display ----------
@@ -423,8 +583,11 @@ void drawMain() {
     drawHeader(rolls[currentRoll].nick[0] ? rolls[currentRoll].nick : "FILM LOGGER");
 
     char frameText[28];
-    snprintf(frameText, sizeof(frameText), "Shot %02d / Roll %s",
-             rolls[currentRoll].nextFrame, rolls[currentRoll].id + 1);
+    if (rollFull(currentRoll))
+        snprintf(frameText, sizeof(frameText), "FULL / Roll %s", rolls[currentRoll].id + 1);
+    else
+        snprintf(frameText, sizeof(frameText), "Shot %02d / Roll %s",
+                 rolls[currentRoll].nextFrame, rolls[currentRoll].id + 1);
     display.setFont(u8g2_font_6x13B_tf);
     display.drawStr(0, 26, frameText);
 
@@ -450,14 +613,28 @@ void drawMain() {
     drawControls("MENU", "SHOT", true);
 }
 
+// Arrows right of the rows hint at more items above / below
+void drawScrollHints(bool above, bool below) {
+    if (above) display.drawTriangle(97, 22, 103, 22, 100, 16);
+    if (below) display.drawTriangle(97, 44, 103, 44, 100, 50);
+}
+
 void drawMenu() {
     drawHeader("MENU");
     display.setFont(u8g2_font_6x10_tf);
-    for (int i = 0; i < MENU_COUNT; i++) {
-        int y = 23 + i * 9;
+
+    int page = menuIndex / MENU_PAGE_SIZE;
+    int top = page * MENU_PAGE_SIZE;
+    for (int i = top; i < MENU_COUNT && i < top + MENU_PAGE_SIZE; i++) {
+        int y = 23 + (i - top) * 9;
         if (i == menuIndex) display.drawStr(0, y, ">");
         display.drawStr(10, y, menuItems[i]);
     }
+    char pageText[12];
+    snprintf(pageText, sizeof(pageText), "%d/%d", page + 1,
+             (MENU_COUNT + MENU_PAGE_SIZE - 1) / MENU_PAGE_SIZE);
+    display.drawStr(85, 9, pageText);
+    drawScrollHints(top > 0, top + MENU_PAGE_SIZE < MENU_COUNT);
     drawControls("BACK", "OK", false);
 }
 
@@ -472,6 +649,9 @@ void drawPickRoll() {
         char line[24];
         if (rolls[i].nick[0])
             snprintf(line, sizeof(line), "%s %.9s%s", rolls[i].id, rolls[i].nick,
+                    i == currentRoll ? " *" : "");
+        else if (rollFull(i))
+            snprintf(line, sizeof(line), "%s %d FULL%s", rolls[i].id, rolls[i].iso,
                     i == currentRoll ? " *" : "");
         else
             sprintf(line, "%s %d FR%03d%s", rolls[i].id, rolls[i].iso, rolls[i].nextFrame,
@@ -524,16 +704,91 @@ void drawNewRoll() {
 }
 
 void drawNickname() {
-    drawHeader("ROLL NAME");
+    drawHeader(editingNick ? "EDIT ROLL NAME" : "ROLL NAME");
     display.setFont(u8g2_font_6x10_tf);
     display.drawStr(0, 34, nickBuf);
     display.drawHLine(nickCursor * 6, 36, 6);        // cursor under the current letter
 
     display.setFont(u8g2_font_5x7_tf);
     display.drawStr(0, 44, "L/R MOVE  U/D CHANGE");
-    display.drawStr(0, 52, nickIsBlank() ? "OK = SKIP" : "OK = SAVE");
+    display.drawStr(0, 52, !nickIsBlank() ? "OK = SAVE" : editingNick ? "OK = NO NAME" : "OK = SKIP");
 
     drawControls("BACK", "OK", true);                // all four arrows
+}
+
+void drawViewShots() {
+    const Roll& r = rolls[currentRoll];
+    char title[NICK_LEN + 1];
+    if (r.nick[0]) snprintf(title, sizeof(title), "%s", r.nick);
+    else           snprintf(title, sizeof(title), "ROLL %s", r.id + 1);
+    drawHeader(title);
+
+    if (shots.empty()) {
+        display.drawStr(0, 32, shotsFailed ? "SD ERROR" : "No shots yet");
+    } else {
+        display.drawVLine(24, 12, 40);   // column separators
+        display.drawVLine(58, 12, 40);
+        display.setFontMode(1);          // no background behind letters
+        for (int i = shotTop; i < (int)shots.size() && i < shotTop + SHOT_ROWS; i++) {
+            int y = 23 + (i - shotTop) * 9;
+            if (i == shotCursor) {       // selected: black on white
+                display.drawBox(0, y - 8, 96, 9);
+                display.setDrawColor(0);
+                display.drawVLine(24, y - 8, 9);
+                display.drawVLine(58, y - 8, 9);
+            }
+            char num[12];
+            snprintf(num, sizeof(num), "#%02d", shots[i].frame);
+            display.drawStr(0, y, num);
+            display.drawStr(27, y, shots[i].aperture);
+            display.drawStr(61, y, shots[i].shutter);
+            display.setDrawColor(1);
+        }
+        display.setFontMode(0);
+        drawScrollHints(shotTop > 0, shotTop + SHOT_ROWS < (int)shots.size());
+    }
+    drawControls(shots.empty() ? "BACK" : "EDIT", "DONE", false);
+}
+
+void drawEditShot() {
+    drawHeader(editFailed ? "SD ERROR" : "EDIT SHOT");
+
+    char text[28];
+    snprintf(text, sizeof(text), "Shot %02d / Roll %s", selectedShot().frame, rolls[currentRoll].id + 1);
+    display.setFont(u8g2_font_6x13B_tf);
+    display.drawStr(0, 26, text);
+
+    display.setFont(u8g2_font_5x7_tf);
+    display.drawStr(6, 37, "SHTR");
+    display.drawStr(44, 37, "APTR");
+
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(0, 48, editedShutter());
+    display.drawStr(39, 48, editedAperture());
+    display.drawHLine(editSetting == 0 ? 0 : 39, 50, 36);
+
+    drawControls("BACK", "SAVE", true);
+}
+
+void drawSaveFailed() {
+    char line[24];
+    snprintf(line, sizeof(line), "SHOT %02d NOT SAVED", rolls[currentRoll].nextFrame);
+    display.setFont(u8g2_font_6x13B_tf);
+    display.setFontMode(1);
+    display.drawBox(0, 0, 106, 17);      // black on white banner
+    display.setDrawColor(0);
+    display.drawStr(2, 13, line);
+    display.setDrawColor(1);
+    display.setFontMode(0);
+    display.drawStr(2, 35, "CHECK SD CARD!");
+
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(2, 54, saveFailedJokes[jokeIndex]);
+
+    // OK is the only button that does anything here
+    display.drawVLine(106, 0, 64);
+    display.setFont(u8g2_font_5x7_tf);
+    drawVertical("OK", 114, 48);
 }
 
 void drawDisplay() {
@@ -546,6 +801,9 @@ void drawDisplay() {
         case MODE_CONFIRM_UNDO: drawConfirmUndo(); break;
         case MODE_NEW_ROLL:    drawNewRoll(); break;
         case MODE_NICKNAME:    drawNickname(); break;
+        case MODE_VIEW_SHOTS:  drawViewShots(); break;
+        case MODE_EDIT_SHOT:   drawEditShot(); break;
+        case MODE_SAVE_FAILED: drawSaveFailed(); break;
     }
     display.sendBuffer();
 }
@@ -565,9 +823,22 @@ void handleMain(int i) {
     if (i == 3) changeSetting(1);
     if (i == 4) { mode = MODE_MENU; menuIndex = 0; }   // MENU
     if (i == 5) {                                      // SHOT
+        if (rollFull(currentRoll)) {                   // the screen already says FULL
+            Serial.println("ROLL FULL");
+            return;
+        }
+        shotTime = millis();
         bool ok = logFrame();
+        if (!ok && remountCard()) {                    // the card may have been reseated
+            if (rollFull(currentRoll)) return;         // remounting can switch to a full roll
+            ok = logFrame();
+        }
         Serial.println(ok ? "FRAME LOGGED" : "LOG FAILED");
-        rolls[currentRoll].nextFrame++;
+        if (ok) rolls[currentRoll].nextFrame++;
+        else {
+            jokeIndex = random(COUNT(saveFailedJokes));
+            mode = MODE_SAVE_FAILED;
+        }
     }
 }
 
@@ -583,10 +854,22 @@ void handleMenu(int i) {
                 if (nthActive(n) == currentRoll) pickIndex = n;
         }       else if (menuIndex == 1) {                // NEW ROLL
                     initNickEntry();
+                    editingNick = false;
                     mode = MODE_NEW_ROLL; 
         }
-        else if (menuIndex == 2) {                  // END ROLL
+        else if (menuIndex == 2) {                  // EDIT ROLL NAME
+            initNickEntry(rolls[currentRoll].nick);
+            editingNick = true;
+            mode = MODE_NICKNAME;
+        }
+        else if (menuIndex == 3) {                  // END ROLL
             mode = MODE_CONFIRM_END;
+        }
+        else if (menuIndex == 4) {                  // REVIEW ROLL
+            loadShots();
+            shotTop = 0;
+            selectShot((int)shots.size() - 1);      // start on the latest shot
+            mode = MODE_VIEW_SHOTS;
         }
         else {                                      // UNDO LAST SHOT
             undoFailed = false;
@@ -643,13 +926,50 @@ void handleNickname(int i) {
         idx = (idx + (i == 3 ? 1 : NICK_CHARS_COUNT - 1)) % NICK_CHARS_COUNT;
         nickBuf[nickCursor] = NICK_CHARS[idx];
     }
-    if (i == 4) mode = MODE_NEW_ROLL;                                       // BACK to ISO
-    if (i == 5) {                                                           // OK = create
+    if (i == 4) mode = editingNick ? MODE_MENU : MODE_NEW_ROLL;             // BACK to menu / ISO
+    if (i == 5) {                                                           // OK = save / create
         char nick[NICK_LEN + 1];
         getTrimmedNick(nick);
-        createRoll(isoValues[isoIndex], nick);
+        if (editingNick) renameCurrentRoll(nick);
+        else createRoll(isoValues[isoIndex], nick);
         mode = MODE_MAIN;
     }
+}
+
+void handleViewShots(int i) {
+    if (i == 2) selectShot(shotCursor + 1);      // down = newer
+    if (i == 3) selectShot(shotCursor - 1);      // up = older
+    if (i == 4) {
+        if (shots.empty()) mode = MODE_MENU;     // BACK
+        else {                                   // EDIT the selected shot
+            startShotEdit();
+            mode = MODE_EDIT_SHOT;
+        }
+    }
+    if (i == 5) mode = MODE_MAIN;                // DONE
+}
+
+void handleEditShot(int i) {
+    if (i == 0 || i == 1) editSetting = (editSetting == 0) ? 1 : 0;
+    if (i == 2 || i == 3) {
+        int d = (i == 3) ? 1 : -1;
+        if (editSetting == 0) editShutter  = constrain(editShutter + d, 0, (int)COUNT(shutters) - 1);
+        else                  editAperture = constrain(editAperture + d, 0, (int)COUNT(apertures) - 1);
+    }
+    if (i == 4) mode = MODE_VIEW_SHOTS;                     // BACK = cancel
+    if (i == 5) {                                           // SAVE
+        editFailed = !saveShotEdit();
+        Serial.println(editFailed ? "EDIT FAILED" : "SHOT SAVED");
+        if (!editFailed) {
+            loadShots();
+            selectShot(shotCursor);
+            mode = MODE_VIEW_SHOTS;
+        }
+    }
+}
+
+void handleSaveFailed(int i) {
+    if (i == 5) mode = MODE_MAIN;       // OK: same frame, nothing was logged
 }
 
 void handleButton(int i) {
@@ -661,6 +981,9 @@ void handleButton(int i) {
         case MODE_CONFIRM_UNDO: handleConfirmUndo(i); break;
         case MODE_NEW_ROLL:    handleNewRoll(i); break;
         case MODE_NICKNAME: handleNickname(i); break;
+        case MODE_VIEW_SHOTS:  handleViewShots(i); break;
+        case MODE_EDIT_SHOT:   handleEditShot(i); break;
+        case MODE_SAVE_FAILED: handleSaveFailed(i); break;
     }
 }
 

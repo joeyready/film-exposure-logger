@@ -55,7 +55,11 @@ The U8g2 display library is installed automatically.
 | Menu / Back | Open the menu | Go back |
 | Shot / OK | Log the frame | Confirm |
 
-The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **End Roll** and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation).
+The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **Edit Roll Name** (renames the current roll; blank removes the name), **End Roll**, **Review Roll** (lists the current roll's shots, starting on the latest; Up / Down selects a shot, and Edit corrects its shutter speed or aperture) and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation). It shows four items per page; scroll past the last one to reach the next page.
+
+A roll holds up to 99 frames. After that the main screen shows **FULL** and Shot does nothing until you switch rolls, start a new one or undo a shot.
+
+If a shot can't be saved, a full-screen warning stays up until you press OK. The frame number does not advance: check the SD card, then press Shot again to log that frame.
 
 ## Data files
 
@@ -65,7 +69,7 @@ The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), 
 roll,frame,shutter,aperture,iso,uptime_ms
 ```
 
-`rolls.csv` records when rolls start and end. Columns are roll, event, ISO and nickname; the last two are only written where they apply.
+`rolls.csv` records when rolls start, are renamed and end. Columns are roll, event, ISO and nickname; the last two are only written where they apply.
 
 `uptime_ms` is the time since the device powered on, not the date or time of day.
 

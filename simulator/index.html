@@ -59,6 +59,8 @@
       white-space: pre;
     }
     .screen .ln { position: absolute; background: var(--white); }
+    .screen .inv { color: var(--screen); }              /* black on a white box */
+    .screen .inv .ln { background: var(--screen); }
 
     /* Screen on the left, MENU/SHOT buttons on the right, arrow buttons underneath.
        Rows: 1 = screen + side buttons (same height), 2 = arrow buttons. */
@@ -141,6 +143,7 @@
     }
     .community[hidden] { display: none; }
 
+    .sd-fail { font-size: 13px; color: #ccc; }
     .logs { margin-top: 18px; display: grid; gap: 10px; }
     .log h2 {
       margin: 0 0 6px;
@@ -227,6 +230,9 @@
     </p>
 
     <div class="logs">
+      <!-- Uncomment to test the "Shot not saved" warning:
+      <label class="sd-fail"><input type="checkbox" id="sdFail"> Simulate SD card failure when logging a shot</label>
+      -->
       <div class="log">
         <h2>exposures.csv <button type="button" id="dlExposures">Download</button></h2>
         <pre id="exposuresLog"></pre>
@@ -255,7 +261,11 @@
     const isoValues = [100, 200, 400, 800, 1600];
     const DEFAULT_ISO = 400;
     const MAX_ROLLS = 48;
-    const menuItems = ["SWITCH ROLL", "NEW ROLL", "END ROLL", "UNDO LAST SHOT"];
+    const MAX_FRAMES = 99;      // per roll
+    const menuItems = ["SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT"];
+    const MENU_PAGE_SIZE = 4;
+    const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
+    const SHOT_ROWS = 4;        // shots visible at once
 
     // Nickname entry (no commas, so the CSV can't break)
     const NICK_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./";
@@ -268,15 +278,22 @@
     const REPEAT_ACCEL_AFTER = 8;
 
     const S = {
-      mode: "main",          // main | menu | pick | confirm | undo | newroll | nickname
+      mode: "main",          // main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 12,
       apertureIndex: 7,
       isoIndex: 2,
       nickBuf: Array(NICK_LEN).fill(" "),
       nickCursor: 0,
+      editingNick: false,    // true = editing the current roll, false = naming a new one
       menuIndex: 0,
       pickIndex: 0,
+      jokeIndex: 0,
+      shotCursor: 0,         // selected shot
+      shotTop: 0,            // first visible shot
+      editSetting: 0,        // 0 shutter, 1 aperture
+      editShutter: 0,
+      editAperture: 0,
       rolls: [],             // {id, nextFrame, iso, active}
       currentRoll: -1,
       exposures: ["roll,frame,shutter,aperture,iso,uptime_ms"],
@@ -286,6 +303,7 @@
 
     // ---------- Roll helpers (mirror firmware) ----------
     const findRoll = (id) => S.rolls.findIndex((r) => r.id === id);
+    const rollFull = (r) => r.nextFrame > MAX_FRAMES;
     const activeCount = () => S.rolls.filter((r) => r.active).length;
     function nthActive(n) {
       for (let i = 0; i < S.rolls.length; i++) {
@@ -293,8 +311,8 @@
       }
       return -1;
     }
-    function initNickEntry() {
-      S.nickBuf = Array(NICK_LEN).fill(" ");
+    function initNickEntry(nick = "") {
+      S.nickBuf = [...nick.padEnd(NICK_LEN)];
       S.nickCursor = 0;
     }
     const nickIsBlank = () => S.nickBuf.every((c) => c === " ");
@@ -311,6 +329,13 @@
       S.currentRoll = S.rolls.length - 1;
       S.rollEvents.push(nick ? `${id},started,${iso},${nick}` : `${id},started,${iso}`);
       return true;
+    }
+    // Change the current roll's nickname (blank removes it)
+    function renameCurrentRoll(nick) {
+      const r = S.rolls[S.currentRoll];
+      if (r.nick === nick) return; // unchanged
+      r.nick = nick;
+      S.rollEvents.push(nick ? `${r.id},renamed,${r.iso},${nick}` : `${r.id},renamed,${r.iso}`);
     }
     function endCurrentRoll() {
       if (S.currentRoll < 0) return;
@@ -330,6 +355,33 @@
       if (i >= 0) S.exposures.splice(i, 1);
       r.nextFrame--;
       return true;
+    }
+
+    // Logged shots on the current roll, oldest first
+    function currentShots() {
+      const id = S.rolls[S.currentRoll].id;
+      return S.exposures.slice(1).map((row) => row.split(",")).filter((c) => c[0] === id)
+        .map(([, frame, shutter, aperture]) => ({ frame, shutter, aperture }));
+    }
+    function startShotEdit() {
+      const s = currentShots()[S.shotCursor];
+      S.editSetting = 0;
+      S.editShutter = shutters.indexOf(s.shutter);
+      S.editAperture = apertures.indexOf(s.aperture);
+    }
+    function saveShotEdit() {
+      const prefix = `${S.rolls[S.currentRoll].id},${currentShots()[S.shotCursor].frame},`;
+      const i = S.exposures.findLastIndex((row) => row.startsWith(prefix));
+      const c = S.exposures[i].split(",");
+      c[2] = shutters[S.editShutter];
+      c[3] = apertures[S.editAperture];
+      S.exposures[i] = c.join(",");
+    }
+    // Select a shot (clamped to the list) and scroll just enough to show it
+    function selectShot(n) {
+      S.shotCursor = Math.max(0, Math.min(n, currentShots().length - 1));
+      if (S.shotCursor < S.shotTop) S.shotTop = S.shotCursor;
+      if (S.shotCursor >= S.shotTop + SHOT_ROWS) S.shotTop = S.shotCursor - SHOT_ROWS + 1;
     }
 
     // ---------- Display (128x64 pixel coordinates) ----------
@@ -352,6 +404,8 @@
     }
     const hline = (x, y, w) => `<div class="ln" style="left:${pctX(x)};top:${pctY(y)};width:${pctX(w)};height:max(1px,${100 / 64}%)"></div>`;
     const vline = (x, y, h) => `<div class="ln" style="left:${pctX(x)};top:${pctY(y)};height:${pctY(h)};width:max(1px,${100 / 128}%)"></div>`;
+
+    const box = (x, y, w, h) => `<div class="ln" style="left:${pctX(x)};top:${pctY(y)};width:${pctX(w)};height:${pctY(h)}"></div>`;
 
     function header(title) {
       return txt(0, 9, 10, title) + hline(0, 12, 106);
@@ -378,7 +432,7 @@
     function drawMain() {
       const r = S.rolls[S.currentRoll];
       let out = header(r.nick || "FILM LOGGER");
-      out += txt(0, 26, 13, `Shot ${String(r.nextFrame).padStart(2, "0")} / Roll ${r.id.slice(1)}`);
+      out += txt(0, 26, 13, `${rollFull(r) ? "FULL" : `Shot ${String(r.nextFrame).padStart(2, "0")}`} / Roll ${r.id.slice(1)}`);
       out += txt(6, 37, 7, "SHTR") + txt(44, 37, 7, "APTR") + txt(81, 37, 7, "ISO");
       out += txt(0, 48, 10, shutters[S.shutterIndex]);
       out += txt(39, 48, 10, apertures[S.apertureIndex]);
@@ -386,13 +440,20 @@
       out += hline(S.selectedSetting === 0 ? 0 : 39, 50, 36);
       return out + controls("MENU", "SHOT", true);
     }
+    // Arrows right of the rows hint at more items above / below
+    const scrollHints = (above, below) =>
+      (above ? txt(100, 23, 8, "▲", true) : "") + (below ? txt(100, 51, 8, "▼", true) : "");
     function drawMenu() {
       let out = header("MENU");
-      menuItems.forEach((item, i) => {
-        const y = 23 + i * 9;
-        if (i === S.menuIndex) out += txt(0, y, 10, "&gt;");
+      const page = Math.floor(S.menuIndex / MENU_PAGE_SIZE);
+      const top = page * MENU_PAGE_SIZE;
+      menuItems.slice(top, top + MENU_PAGE_SIZE).forEach((item, row) => {
+        const y = 23 + row * 9;
+        if (top + row === S.menuIndex) out += txt(0, y, 10, "&gt;");
         out += txt(10, y, 10, item);
       });
+      out += txt(85, 9, 10, `${page + 1}/${Math.ceil(menuItems.length / MENU_PAGE_SIZE)}`);
+      out += scrollHints(top > 0, top + MENU_PAGE_SIZE < menuItems.length);
       return out + controls("BACK", "OK", false);
     }
     function drawPick() {
@@ -406,7 +467,7 @@
         const mark = i === S.currentRoll ? " *" : "";
         const line = r.nick
           ? `${r.id} ${r.nick.slice(0, 9)}${mark}`
-          : `${r.id} ${r.iso} FR${String(r.nextFrame).padStart(3, "0")}${mark}`;
+          : `${r.id} ${r.iso} ${rollFull(r) ? "FULL" : `FR${String(r.nextFrame).padStart(3, "0")}`}${mark}`;
         if (top + row === S.pickIndex) out += txt(0, y, 10, "&gt;");
         out += txt(10, y, 10, line);
       }
@@ -436,19 +497,59 @@
       return out + controls("BACK", "NEXT", false);
     }
     function drawNickname() {
-      let out = header("ROLL NAME");
+      let out = header(S.editingNick ? "EDIT ROLL NAME" : "ROLL NAME");
       // one glyph per 6px cell so the cursor lines up like on the OLED
       S.nickBuf.forEach((ch, i) => {
         out += txt(i * 6 + 3, 34, 10, ch === " " ? "&nbsp;" : ch, true);
       });
       out += hline(S.nickCursor * 6, 36, 6);
       out += txt(0, 44, 7, "L/R MOVE  U/D CHANGE");
-      out += txt(0, 52, 7, nickIsBlank() ? "OK = SKIP" : "OK = SAVE");
+      out += txt(0, 52, 7, !nickIsBlank() ? "OK = SAVE" : S.editingNick ? "OK = NO NAME" : "OK = SKIP");
       return out + controls("BACK", "OK", true);
     }
 
+    function drawShots() {
+      const r = S.rolls[S.currentRoll];
+      const shots = currentShots();
+      let out = header(r.nick || `ROLL ${r.id.slice(1)}`);
+      if (!shots.length) out += txt(0, 32, 10, "No shots yet");
+      else {
+        const top = S.shotTop;
+        out += vline(24, 12, 40) + vline(58, 12, 40); // column separators
+        shots.slice(top, top + SHOT_ROWS).forEach((s, row) => {
+          const y = 23 + row * 9;
+          const text = txt(0, y, 10, `#${s.frame.padStart(2, "0")}`)
+            + txt(27, y, 10, s.aperture) + txt(61, y, 10, s.shutter);
+          if (top + row === S.shotCursor) // selected: black on white
+            out += box(0, y - 8, 96, 9)
+              + `<div class="inv">${vline(24, y - 8, 9)}${vline(58, y - 8, 9)}${text}</div>`;
+          else out += text;
+        });
+        out += scrollHints(top > 0, top + SHOT_ROWS < shots.length);
+      }
+      return out + controls(shots.length ? "EDIT" : "BACK", "DONE", false);
+    }
+    function drawEditShot() {
+      const s = currentShots()[S.shotCursor];
+      let out = header("EDIT SHOT");
+      out += txt(0, 26, 13, `Shot ${s.frame.padStart(2, "0")} / Roll ${S.rolls[S.currentRoll].id.slice(1)}`);
+      out += txt(6, 37, 7, "SHTR") + txt(44, 37, 7, "APTR");
+      out += txt(0, 48, 10, shutters[S.editShutter]) + txt(39, 48, 10, apertures[S.editAperture]);
+      out += hline(S.editSetting === 0 ? 0 : 39, 50, 36);
+      return out + controls("BACK", "SAVE", true);
+    }
+
+    function drawSaveFailed() {
+      const n = String(S.rolls[S.currentRoll].nextFrame).padStart(2, "0");
+      return box(0, 0, 106, 17)                       // black on white banner
+        + `<div class="inv">${txt(2, 13, 13, `SHOT ${n} NOT SAVED`)}</div>`
+        + txt(2, 35, 13, "CHECK SD CARD!")
+        + txt(2, 54, 10, saveFailedJokes[S.jokeIndex])
+        + vline(106, 0, 64) + vertical("OK", 117, 48); // OK is the only active button
+    }
+
     function render() {
-      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname }[S.mode];
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed }[S.mode];
       $("screen").innerHTML = draw();
       $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
       $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
@@ -464,6 +565,23 @@
         : `Aperture set to ${apertures[S.apertureIndex]}.`);
     }
 
+    // Save the current shot, or show the error screen
+    function logShot() {
+      const r = S.rolls[S.currentRoll];
+      if ($("sdFail")?.checked) {
+        S.jokeIndex = Math.floor(Math.random() * saveFailedJokes.length);
+        S.mode = "savefailed";
+        say("SHOT NOT SAVED — check the SD card. OK returns to the same frame.");
+        return;
+      }
+      S.exposures.push(`${r.id},${r.nextFrame},${shutters[S.shutterIndex]},${apertures[S.apertureIndex]},${r.iso},${Math.round(performance.now() - boot)}`);
+      say(`FRAME LOGGED — ${r.id} frame ${r.nextFrame}, ${shutters[S.shutterIndex]}, ${apertures[S.apertureIndex]}, ISO ${r.iso}.`);
+      r.nextFrame++;
+    }
+    function handleSaveFailed(a) {
+      if (a === "b6") S.mode = "main"; // OK: same frame, nothing was logged
+    }
+
     function handleMain(a) {
       if (a === "left" || a === "right") {
         S.selectedSetting = S.selectedSetting === 0 ? 1 : 0;
@@ -473,9 +591,8 @@
       else if (a === "b5") { S.mode = "menu"; S.menuIndex = 0; say("MENU — choose an item and press OK."); }
       else if (a === "b6") {
         const r = S.rolls[S.currentRoll];
-        S.exposures.push(`${r.id},${r.nextFrame},${shutters[S.shutterIndex]},${apertures[S.apertureIndex]},${r.iso},${Math.round(performance.now() - boot)}`);
-        say(`FRAME LOGGED — ${r.id} frame ${r.nextFrame}, ${shutters[S.shutterIndex]}, ${apertures[S.apertureIndex]}, ISO ${r.iso}.`);
-        r.nextFrame++;
+        if (rollFull(r)) { say(`${r.id} is full (${MAX_FRAMES} frames). Start a new roll from the menu.`); return; }
+        logShot();
       }
     }
     function handleMenu(a) {
@@ -488,8 +605,18 @@
           S.mode = "pick";
           S.pickIndex = 0;
           for (let k = 0; k < activeCount(); k++) if (nthActive(k) === S.currentRoll) S.pickIndex = k;
-        } else if (S.menuIndex === 1) { initNickEntry(); S.mode = "newroll"; }
-        else if (S.menuIndex === 2) S.mode = "confirm";
+        } else if (S.menuIndex === 1) { initNickEntry(); S.editingNick = false; S.mode = "newroll"; }
+        else if (S.menuIndex === 2) {
+          initNickEntry(S.rolls[S.currentRoll].nick);
+          S.editingNick = true;
+          S.mode = "nickname";
+        }
+        else if (S.menuIndex === 3) S.mode = "confirm";
+        else if (S.menuIndex === 4) {
+          S.shotTop = 0;
+          selectShot(currentShots().length - 1); // start on the latest shot
+          S.mode = "shots";
+        }
         else S.mode = "undo";
       }
     }
@@ -538,18 +665,46 @@
         idx = (idx + (a === "up" ? 1 : n - 1)) % n;
         S.nickBuf[S.nickCursor] = NICK_CHARS[idx];
       }
-      else if (a === "b5") S.mode = "newroll"; // BACK to ISO
+      else if (a === "b5") S.mode = S.editingNick ? "menu" : "newroll"; // BACK to menu / ISO
       else if (a === "b6") {
         const nick = trimmedNick();
-        if (createRoll(isoValues[S.isoIndex], nick)) {
+        if (S.editingNick) {
+          renameCurrentRoll(nick);
+          say(`${S.rolls[S.currentRoll].id} ${nick ? `is named "${nick}"` : "has no name"}.`);
+        } else if (createRoll(isoValues[S.isoIndex], nick)) {
           say(`Started ${S.rolls[S.currentRoll].id} at ISO ${isoValues[S.isoIndex]}${nick ? ` — "${nick}"` : ""}.`);
         }
         S.mode = "main";
       }
     }
 
+    function handleShots(a) {
+      if (a === "down") selectShot(S.shotCursor + 1);      // newer
+      else if (a === "up") selectShot(S.shotCursor - 1);   // older
+      else if (a === "b5") {
+        if (!currentShots().length) S.mode = "menu";       // BACK
+        else { startShotEdit(); S.mode = "editshot"; }     // EDIT the selected shot
+      }
+      else if (a === "b6") S.mode = "main";                // DONE
+    }
+    function handleEditShot(a) {
+      if (a === "left" || a === "right") S.editSetting = S.editSetting === 0 ? 1 : 0;
+      else if (a === "up" || a === "down") {
+        const d = a === "up" ? 1 : -1;
+        if (S.editSetting === 0) S.editShutter = Math.min(Math.max(S.editShutter + d, 0), shutters.length - 1);
+        else S.editAperture = Math.min(Math.max(S.editAperture + d, 0), apertures.length - 1);
+      }
+      else if (a === "b5") S.mode = "shots"; // BACK = cancel
+      else if (a === "b6") { // SAVE
+        saveShotEdit();
+        const s = currentShots()[S.shotCursor];
+        say(`Saved ${S.rolls[S.currentRoll].id} frame ${s.frame}: ${s.shutter}, ${s.aperture}.`);
+        S.mode = "shots";
+      }
+    }
+
     function action(a) {
-      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname }[S.mode])(a);
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed }[S.mode])(a);
       render();
     }
 
@@ -557,7 +712,7 @@
     // Only UP/DOWN, and only on screens that clamp at the ends.
     // SHOT, MENU, OK and BACK never repeat, so SHOT can't double-log a frame.
     const isRepeatable = (a) =>
-      (a === "up" || a === "down") && ["main", "newroll", "nickname"].includes(S.mode);
+      (a === "up" || a === "down") && ["main", "newroll", "nickname", "shots", "editshot"].includes(S.mode);
 
     let hold = null; // { key, timer, count }
     function stopHold() {
@@ -608,6 +763,9 @@
     }
     $("dlExposures").addEventListener("click", () => download("exposures.csv", S.exposures));
     $("dlRolls").addEventListener("click", () => download("rolls.csv", S.rollEvents));
+
+    // Give the keyboard back to the device after a click
+    $("sdFail")?.addEventListener("change", (e) => e.target.blur());
 
     // Boot: one roll always open (firmware ensureRoll)
     createRoll(DEFAULT_ISO);
