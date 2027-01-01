@@ -17,6 +17,8 @@ U8G2_SSD1309_128X64_NONAME0_F_HW_I2C display(U8G2_R0, U8X8_PIN_NONE);
 #define SD_MOSI 23
 const char* LOG_FILE   = "/exposures.csv";
 const char* ROLLS_FILE = "/rolls.csv";
+const char* LOG_TMP    = "/exposures.tmp";   // used while undoing a shot
+const char* LOG_BAK    = "/exposures.bak";
 bool sdReady = false;
 
 // Buttons
@@ -58,7 +60,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_NEW_ROLL, MODE_NICKNAME };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -102,10 +104,11 @@ bool isRepeatable(int i) {
     return mode == MODE_MAIN || mode == MODE_NEW_ROLL || mode == MODE_NICKNAME;
 }
 
-const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "END ROLL"};
-const int MENU_COUNT = 3;
+const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "END ROLL", "UNDO LAST SHOT"};
+const int MENU_COUNT = 4;
 int menuIndex = 0;
 int pickIndex = 0;
+bool undoFailed = false;   // shows an error on the undo screen
 
 // ---------- Roll helpers ----------
 
@@ -184,6 +187,9 @@ void endCurrentRoll() {
 bool initSD() {
     SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
     if (!SD.begin(SD_CS)) return false;
+
+    // Power was lost in the middle of an undo: put the original log back
+    if (!SD.exists(LOG_FILE) && SD.exists(LOG_BAK) && !SD.rename(LOG_BAK, LOG_FILE)) return false;
 
     if (!SD.exists(LOG_FILE)) {
         File f = SD.open(LOG_FILE, FILE_WRITE);
@@ -281,6 +287,88 @@ bool logFrame() {
              rolls[currentRoll].iso,
              millis());
     f.close();
+    return true;
+}
+
+// Copy the log to LOG_TMP, leaving out the bytes in [cutStart, cutEnd)
+bool copyLogWithout(size_t cutStart, size_t cutEnd) {
+    File in = SD.open(LOG_FILE, FILE_READ);
+    if (!in) return false;
+    File out = SD.open(LOG_TMP, FILE_WRITE);
+    if (!out) { in.close(); return false; }
+
+    const size_t size = in.size();
+    uint8_t buf[512];
+    size_t pos = 0;
+    bool ok = true;
+    while (ok && pos < size) {
+        if (pos == cutStart) {
+            pos = cutEnd;
+            ok = in.seek(pos);
+            continue;
+        }
+        size_t want = min(sizeof(buf), (pos < cutStart ? cutStart : size) - pos);
+        size_t got = in.read(buf, want);
+        ok = got == want && out.write(buf, got) == got;
+        pos += got;
+    }
+    in.close();
+    out.close();
+    if (!ok) return false;
+
+    // Check what actually reached the card before the original is replaced
+    File check = SD.open(LOG_TMP, FILE_READ);
+    if (!check) return false;
+    ok = check.size() == size - (cutEnd - cutStart);
+    check.close();
+    return ok;
+}
+
+// Remove the last row for this roll and frame. True if the row is gone,
+// including when it was never saved in the first place.
+bool deleteLoggedFrame(const char* id, int frame) {
+    File f = SD.open(LOG_FILE, FILE_READ);
+    if (!f) return false;
+
+    char prefix[24];
+    snprintf(prefix, sizeof(prefix), "%s,%d,", id, frame);
+    bool found = false;
+    size_t cutStart = 0, cutEnd = 0;
+    while (f.available()) {
+        size_t start = f.position();
+        String line = f.readStringUntil('\n');
+        if (line.startsWith(prefix)) {
+            found = true;
+            cutStart = start;
+            cutEnd = f.position();
+        }
+    }
+    bool readAll = f.position() == f.size();
+    f.close();
+    if (!readAll) return false;
+    if (!found) return true;
+
+    if (!copyLogWithout(cutStart, cutEnd)) return false;
+
+    // Swap the files, keeping the original until the new one is in place
+    if (SD.exists(LOG_BAK)) SD.remove(LOG_BAK);
+    if (!SD.rename(LOG_FILE, LOG_BAK)) return false;
+    if (!SD.rename(LOG_TMP, LOG_FILE)) {
+        // If the original can't be restored either, stop logging; initSD() recovers it
+        if (!SD.rename(LOG_BAK, LOG_FILE)) sdReady = false;
+        return false;
+    }
+    SD.remove(LOG_BAK);
+    return true;
+}
+
+// Undo the current roll's most recent shot and step its counter back
+bool undoLastShot() {
+    if (currentRoll < 0 || rolls[currentRoll].nextFrame <= 1) return false;
+    Roll& r = rolls[currentRoll];
+    // Without a card nothing was saved, so only the counter needs undoing
+    if (sdReady && !deleteLoggedFrame(r.id, r.nextFrame - 1)) return false;
+    r.nextFrame--;
     return true;
 }
 
@@ -405,6 +493,23 @@ void drawConfirmEnd() {
     drawControls("BACK", "OK", false);
 }
 
+void drawConfirmUndo() {
+    drawHeader("UNDO LAST SHOT");
+    display.setFont(u8g2_font_6x10_tf);
+    const Roll& r = rolls[currentRoll];
+    char line[24];
+    if (r.nextFrame <= 1) {
+        snprintf(line, sizeof(line), "No shots on %s", r.id);
+        display.drawStr(0, 26, line);
+    } else {
+        snprintf(line, sizeof(line), "Delete %s #%02d?", r.id, r.nextFrame - 1);
+        display.drawStr(0, 26, undoFailed ? "SD ERROR" : line);
+        display.drawStr(0, 38, undoFailed ? "OK = RETRY" : "OK = YES");
+    }
+    display.drawStr(0, 49, "BACK = CANCEL");
+    drawControls("BACK", "OK", false);
+}
+
 void drawNewRoll() {
     drawHeader("NEW ROLL");
     display.setFont(u8g2_font_6x10_tf);
@@ -438,6 +543,7 @@ void drawDisplay() {
         case MODE_MENU:        drawMenu(); break;
         case MODE_PICK_ROLL:   drawPickRoll(); break;
         case MODE_CONFIRM_END: drawConfirmEnd(); break;
+        case MODE_CONFIRM_UNDO: drawConfirmUndo(); break;
         case MODE_NEW_ROLL:    drawNewRoll(); break;
         case MODE_NICKNAME:    drawNickname(); break;
     }
@@ -479,8 +585,12 @@ void handleMenu(int i) {
                     initNickEntry();
                     mode = MODE_NEW_ROLL; 
         }
-                else {                                    // END ROLL
-                    mode = MODE_CONFIRM_END;
+        else if (menuIndex == 2) {                  // END ROLL
+            mode = MODE_CONFIRM_END;
+        }
+        else {                                      // UNDO LAST SHOT
+            undoFailed = false;
+            mode = MODE_CONFIRM_UNDO;
         }
     }
 }
@@ -501,6 +611,19 @@ void handleConfirmEnd(int i) {
     if (i == 5) {                                       // OK = end the roll
         endCurrentRoll();
         mode = MODE_MAIN;
+    }
+}
+
+void handleConfirmUndo(int i) {
+    if (i == 4) mode = MODE_MENU;                       // BACK = cancel
+    if (i == 5) {                                       // OK = delete the shot
+        if (rolls[currentRoll].nextFrame <= 1) {        // nothing to undo
+            mode = MODE_MENU;
+            return;
+        }
+        undoFailed = !undoLastShot();
+        Serial.println(undoFailed ? "UNDO FAILED" : "SHOT UNDONE");
+        if (!undoFailed) mode = MODE_MAIN;
     }
 }
 
@@ -535,6 +658,7 @@ void handleButton(int i) {
         case MODE_MENU:        handleMenu(i); break;
         case MODE_PICK_ROLL:   handlePickRoll(i); break;
         case MODE_CONFIRM_END: handleConfirmEnd(i); break;
+        case MODE_CONFIRM_UNDO: handleConfirmUndo(i); break;
         case MODE_NEW_ROLL:    handleNewRoll(i); break;
         case MODE_NICKNAME: handleNickname(i); break;
     }

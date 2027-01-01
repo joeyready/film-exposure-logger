@@ -255,7 +255,7 @@
     const isoValues = [100, 200, 400, 800, 1600];
     const DEFAULT_ISO = 400;
     const MAX_ROLLS = 48;
-    const menuItems = ["SWITCH ROLL", "NEW ROLL", "END ROLL"];
+    const menuItems = ["SWITCH ROLL", "NEW ROLL", "END ROLL", "UNDO LAST SHOT"];
 
     // Nickname entry (no commas, so the CSV can't break)
     const NICK_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./";
@@ -268,7 +268,7 @@
     const REPEAT_ACCEL_AFTER = 8;
 
     const S = {
-      mode: "main",          // main | menu | pick | confirm | newroll | nickname
+      mode: "main",          // main | menu | pick | confirm | undo | newroll | nickname
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 12,
       apertureIndex: 7,
@@ -319,6 +319,17 @@
       S.rollEvents.push(`${r.id},ended`);
       S.currentRoll = nthActive(0);
       if (S.currentRoll < 0) createRoll(isoValues[S.isoIndex]); // always keep one roll open
+    }
+
+    // Undo the current roll's most recent shot and step its counter back
+    function undoLastShot() {
+      const r = S.rolls[S.currentRoll];
+      if (r.nextFrame <= 1) return false;
+      const prefix = `${r.id},${r.nextFrame - 1},`;
+      const i = S.exposures.findLastIndex((row) => row.startsWith(prefix));
+      if (i >= 0) S.exposures.splice(i, 1);
+      r.nextFrame--;
+      return true;
     }
 
     // ---------- Display (128x64 pixel coordinates) ----------
@@ -407,6 +418,17 @@
       out += txt(0, 46, 10, "OK = YES") + txt(0, 56, 10, "BACK = CANCEL");
       return out + controls("BACK", "OK", false);
     }
+    function drawUndo() {
+      const r = S.rolls[S.currentRoll];
+      let out = header("UNDO LAST SHOT");
+      if (r.nextFrame <= 1) out += txt(0, 26, 10, `No shots on ${r.id}`);
+      else {
+        out += txt(0, 26, 10, `Delete ${r.id} #${String(r.nextFrame - 1).padStart(2, "0")}?`);
+        out += txt(0, 38, 10, "OK = YES");
+      }
+      out += txt(0, 49, 10, "BACK = CANCEL");
+      return out + controls("BACK", "OK", false);
+    }
     function drawNewRoll() {
       let out = header("NEW ROLL");
       out += txt(0, 26, 10, "FILM ISO");
@@ -426,7 +448,7 @@
     }
 
     function render() {
-      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, newroll: drawNewRoll, nickname: drawNickname }[S.mode];
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname }[S.mode];
       $("screen").innerHTML = draw();
       $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
       $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
@@ -467,7 +489,8 @@
           S.pickIndex = 0;
           for (let k = 0; k < activeCount(); k++) if (nthActive(k) === S.currentRoll) S.pickIndex = k;
         } else if (S.menuIndex === 1) { initNickEntry(); S.mode = "newroll"; }
-        else S.mode = "confirm";
+        else if (S.menuIndex === 2) S.mode = "confirm";
+        else S.mode = "undo";
       }
     }
     function handlePick(a) {
@@ -488,6 +511,15 @@
         endCurrentRoll();
         S.mode = "main";
         say(`Ended ${id}. Now on ${S.rolls[S.currentRoll].id}.`);
+      }
+    }
+    function handleUndo(a) {
+      if (a === "b5") S.mode = "menu";
+      else if (a === "b6") {
+        const r = S.rolls[S.currentRoll];
+        if (!undoLastShot()) { S.mode = "menu"; return; } // nothing to undo
+        S.mode = "main";
+        say(`Deleted ${r.id} frame ${r.nextFrame}.`);
       }
     }
     function handleNewRoll(a) {
@@ -517,7 +549,7 @@
     }
 
     function action(a) {
-      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, newroll: handleNewRoll, nickname: handleNickname }[S.mode])(a);
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname }[S.mode])(a);
       render();
     }
 

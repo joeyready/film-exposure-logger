@@ -55,7 +55,7 @@ The U8g2 display library is installed automatically.
 | Menu / Back | Open the menu | Go back |
 | Shot / OK | Log the frame | Confirm |
 
-The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name) and **End Roll**.
+The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **End Roll** and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation).
 
 ## Data files
 
