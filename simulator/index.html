@@ -259,13 +259,24 @@
     }
 
     // Values copied from firmware/src/main.cpp
-    const shutters  = ["30s","15s","8s","4s","2s","1s","1/2","1/4","1/8","1/15","1/30","1/60","1/125","1/250","1/500","1/1000","1/2000","1/4000","1/8000"];
+    const shutters  = ["B","30s","15s","8s","4s","2s","1s","1/2","1/4","1/8","1/15","1/30","1/60","1/125","1/250","1/500","1/1000","1/2000","1/4000","1/8000"];
     const apertures = ["f/1","f/1.2","f/1.4","f/1.8","f/2","f/2.8","f/4","f/5.6","f/8","f/11","f/16","f/22","f/32"];
     const isoValues = [50, 100, 200, 400, 800, 1600, 3200];
     const DEFAULT_ISO = 400;
     const MAX_ROLLS = 48;
     const MAX_FRAMES = 99;      // per roll
-    const menuItems = ["SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "PAST ROLLS", "UNDO LAST SHOT", "FORMAT CARD"];
+    // The main menu, top to bottom: same order as menuItems in the firmware.
+    // Move a line to move the item; each name carries its own action.
+    const menuItems = [
+      { name: "REVIEW ROLL",    open: () => openReview(S.currentRoll) },
+      { name: "UNDO LAST SHOT", open: () => { S.mode = "undo"; } },
+      { name: "SWITCH ROLL",    open: () => openSwitchRoll() },
+      { name: "NEW ROLL",       open: () => openNewRoll() },
+      { name: "END ROLL",       open: () => { S.mode = "confirm"; } },
+      { name: "EDIT ROLL NAME", open: () => openEditName() },
+      { name: "PAST ROLLS",     open: () => { S.pastCursor = S.pastTop = 0; S.mode = "past"; } },
+      { name: "FORMAT CARD",    open: () => { S.formatHeld = 0; S.mode = "format"; } },
+    ];
     const MENU_PAGE_SIZE = 4;
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
     const WELCOME_MS = 2000;    // how long the welcome screen stays up
@@ -287,7 +298,7 @@
     const S = {
       mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed | format | formatting | formatted | past
       selectedSetting: 0,    // 0 shutter, 1 aperture
-      shutterIndex: 12,
+      shutterIndex: 13,
       apertureIndex: 7,
       isoIndex: 3,           // ISO choice in the New Roll screen (400)
       nickBuf: Array(NICK_LEN).fill(" "),
@@ -475,7 +486,7 @@
       const page = Math.floor(S.menuIndex / MENU_PAGE_SIZE);
       const top = page * MENU_PAGE_SIZE;
       menuItems.slice(top, top + MENU_PAGE_SIZE).forEach((item, row) => {
-        out += listRow(row, item, top + row === S.menuIndex);
+        out += listRow(row, item.name, top + row === S.menuIndex);
       });
       out += txt(85, 9, 10, `${page + 1}/${Math.ceil(menuItems.length / MENU_PAGE_SIZE)}`);
       out += scrollHints(top > 0, top + MENU_PAGE_SIZE < menuItems.length);
@@ -675,29 +686,28 @@
         logShot();
       }
     }
+    function openSwitchRoll() {
+      S.pickIndex = 0;
+      for (let k = 0; k < activeCount(); k++) if (nthActive(k) === S.currentRoll) S.pickIndex = k;
+      S.pickTop = keepVisible(S.pickIndex, 0);
+      S.mode = "pick";
+    }
+    function openNewRoll() {
+      initNickEntry();
+      S.editingNick = false;
+      S.mode = "newroll";
+    }
+    function openEditName() {
+      initNickEntry(S.rolls[S.currentRoll].nick);
+      S.editingNick = true;
+      S.mode = "nickname";
+    }
     function handleMenu(a) {
       const n = menuItems.length;
       if (a === "b5") S.mode = "main";
       else if (a === "down") S.menuIndex = (S.menuIndex + 1) % n;
       else if (a === "up") S.menuIndex = (S.menuIndex + n - 1) % n;
-      else if (a === "b6") {
-        if (S.menuIndex === 0) {
-          S.mode = "pick";
-          S.pickIndex = 0;
-          for (let k = 0; k < activeCount(); k++) if (nthActive(k) === S.currentRoll) S.pickIndex = k;
-          S.pickTop = keepVisible(S.pickIndex, 0);
-        } else if (S.menuIndex === 1) { initNickEntry(); S.editingNick = false; S.mode = "newroll"; }
-        else if (S.menuIndex === 2) {
-          initNickEntry(S.rolls[S.currentRoll].nick);
-          S.editingNick = true;
-          S.mode = "nickname";
-        }
-        else if (S.menuIndex === 3) S.mode = "confirm";
-        else if (S.menuIndex === 4) openReview(S.currentRoll);
-        else if (S.menuIndex === 5) { S.pastCursor = S.pastTop = 0; S.mode = "past"; }
-        else if (S.menuIndex === 6) S.mode = "undo";
-        else { S.formatHeld = 0; S.mode = "format"; }
-      }
+      else if (a === "b6") menuItems[S.menuIndex].open();
     }
     function handlePick(a) {
       const n = activeCount();

@@ -39,13 +39,13 @@ bool cardLoaded = false;   // rolls have been read from a card since power-on
 // Exposure settings
 int selectedSetting = 0;   // 0 = shutter, 1 = aperture (ISO is set per roll)
 
-const char* shutters[]  = {"30s", "15s", "8s", "4s", "2s", "1s", "1/2", "1/4", "1/8", "1/15", "1/30", "1/60", "1/125", "1/250", "1/500", "1/1000", "1/2000", "1/4000", "1/8000"};
+const char* shutters[]  = {"B", "30s", "15s", "8s", "4s", "2s", "1s", "1/2", "1/4", "1/8", "1/15", "1/30", "1/60", "1/125", "1/250", "1/500", "1/1000", "1/2000", "1/4000", "1/8000"};
 const char* apertures[] = {"f/1", "f/1.2", "f/1.4", "f/1.8", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16", "f/22", "f/32"};
 const int   isoValues[] = {50, 100, 200, 400, 800, 1600, 3200};
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define DEFAULT_ISO 400
 
-int shutterIndex = 12;   // 1/125
+int shutterIndex = 13;   // 1/125
 int apertureIndex = 7;   // f/5.6
 int isoIndex = 3;        // ISO choice in the NEW ROLL screen (400)
 
@@ -131,8 +131,32 @@ bool isRepeatable(int i) {
            mode == MODE_PICK_ROLL;
 }
 
-const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "PAST ROLLS", "UNDO LAST SHOT", "FORMAT CARD"};
-const int MENU_COUNT = 8;
+void openSwitchRoll();
+void openNewRoll();
+void openEditName();
+void openEndRoll();
+void openReviewRoll();
+void openPastRolls();
+void openUndo();
+void openFormatCard();
+
+// The main menu, top to bottom. Move a line to move the item; each name
+// carries its own action, so nothing else needs to change.
+struct MenuItem {
+    const char* name;      // 14 characters max
+    void (*open)();
+};
+const MenuItem menuItems[] = {
+    {"REVIEW ROLL",    openReviewRoll},
+    {"UNDO LAST SHOT", openUndo},
+    {"SWITCH ROLL",    openSwitchRoll},
+    {"NEW ROLL",       openNewRoll},
+    {"END ROLL",       openEndRoll},
+    {"EDIT ROLL NAME", openEditName},
+    {"PAST ROLLS",     openPastRolls},
+    {"FORMAT CARD",    openFormatCard},
+};
+const int MENU_COUNT = COUNT(menuItems);
 const int MENU_PAGE_SIZE = 4;
 int menuIndex = 0;
 int pickIndex = 0;
@@ -764,7 +788,7 @@ void drawMenu() {
     int page = menuIndex / MENU_PAGE_SIZE;
     int top = page * MENU_PAGE_SIZE;
     for (int i = top; i < MENU_COUNT && i < top + MENU_PAGE_SIZE; i++) {
-        drawRow(i - top, menuItems[i], i == menuIndex);
+        drawRow(i - top, menuItems[i].name, i == menuIndex);
     }
     char pageText[12];
     snprintf(pageText, sizeof(pageText), "%d/%d", page + 1,
@@ -1052,46 +1076,50 @@ void openFormat(Mode from) {
     mode = MODE_FORMAT;
 }
 
+// ---- Menu actions (see menuItems) ----
+
+void openSwitchRoll() {
+    pickIndex = 0;
+    for (int n = 0; n < activeCount(); n++)
+        if (nthActive(n) == currentRoll) pickIndex = n;
+    pickTop = 0;
+    keepVisible(pickIndex, pickTop);
+    mode = MODE_PICK_ROLL;
+}
+
+void openNewRoll() {
+    initNickEntry();
+    editingNick = false;
+    mode = MODE_NEW_ROLL;
+}
+
+void openEditName() {
+    initNickEntry(rolls[currentRoll].nick);
+    editingNick = true;
+    mode = MODE_NICKNAME;
+}
+
+void openEndRoll() { mode = MODE_CONFIRM_END; }
+
+void openReviewRoll() { openReview(currentRoll); }
+
+void openPastRolls() {
+    pastCursor = pastTop = 0;
+    mode = MODE_PAST_ROLLS;
+}
+
+void openUndo() {
+    undoFailed = false;
+    mode = MODE_CONFIRM_UNDO;
+}
+
+void openFormatCard() { openFormat(MODE_MENU); }
+
 void handleMenu(int i) {
     if (i == 4) mode = MODE_MAIN;                                       // BACK
     if (i == 2) menuIndex = (menuIndex + 1) % MENU_COUNT;               // down
     if (i == 3) menuIndex = (menuIndex + MENU_COUNT - 1) % MENU_COUNT;  // up
-    if (i == 5) {                                                       // OK
-        if (menuIndex == 0) {                       // SWITCH ROLL
-            mode = MODE_PICK_ROLL;
-            pickIndex = 0;
-            for (int n = 0; n < activeCount(); n++)
-                if (nthActive(n) == currentRoll) pickIndex = n;
-            pickTop = 0;
-            keepVisible(pickIndex, pickTop);
-        }       else if (menuIndex == 1) {                // NEW ROLL
-                    initNickEntry();
-                    editingNick = false;
-                    mode = MODE_NEW_ROLL; 
-        }
-        else if (menuIndex == 2) {                  // EDIT ROLL NAME
-            initNickEntry(rolls[currentRoll].nick);
-            editingNick = true;
-            mode = MODE_NICKNAME;
-        }
-        else if (menuIndex == 3) {                  // END ROLL
-            mode = MODE_CONFIRM_END;
-        }
-        else if (menuIndex == 4) {                  // REVIEW ROLL
-            openReview(currentRoll);
-        }
-        else if (menuIndex == 5) {                  // PAST ROLLS
-            pastCursor = pastTop = 0;
-            mode = MODE_PAST_ROLLS;
-        }
-        else if (menuIndex == 6) {                  // UNDO LAST SHOT
-            undoFailed = false;
-            mode = MODE_CONFIRM_UNDO;
-        }
-        else {                                      // FORMAT CARD
-            openFormat(MODE_MENU);
-        }
-    }
+    if (i == 5) menuItems[menuIndex].open();                            // OK
 }
 
 void handlePickRoll(int i) {
