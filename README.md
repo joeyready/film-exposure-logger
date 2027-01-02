@@ -8,10 +8,9 @@ Digital cameras save the shutter speed and aperture with each picture. Film came
 
 *Recorded in the browser simulator, which mirrors the device's screens and buttons.*
 
-<!-- Add once you have them:
-![The logger next to a film camera](docs/logger.jpg)
-**[Try the simulator in your browser](https://YOUR-SIMULATOR-ADDRESS)**
--->
+**[Try the simulator in your browser](https://film-exposure-logger-simulator.vercel.app/)**
+
+![Breadboard prototype with an ESP32, an OLED screen showing frame 5, and six buttons](docs/logger.jpg)
 
 **Status:** working breadboard prototype, moving to a soldered board next. The newest features (SD card recovery and formatting, screen sleep) have been tested in simulation but not yet on the hardware.
 
@@ -119,6 +118,7 @@ simulator/
   index.html        Browser simulator
 docs/
   demo.gif          Demo shown above
+  logger.jpg        Photo of the breadboard prototype
 ```
 
 - **To run a test sketch,** temporarily replace the contents of `src/main.cpp` with it and upload.
