@@ -73,7 +73,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT, MODE_PAST_ROLLS };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -117,11 +117,11 @@ int repeatCount[6] = {0, 0, 0, 0, 0, 0};
 bool isRepeatable(int i) {
     if (i != 2 && i != 3) return false;
     return mode == MODE_MAIN || mode == MODE_NEW_ROLL || mode == MODE_NICKNAME ||
-           mode == MODE_VIEW_SHOTS || mode == MODE_EDIT_SHOT;
+           mode == MODE_VIEW_SHOTS || mode == MODE_EDIT_SHOT || mode == MODE_PAST_ROLLS;
 }
 
-const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT", "FORMAT CARD"};
-const int MENU_COUNT = 7;
+const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "PAST ROLLS", "UNDO LAST SHOT", "FORMAT CARD"};
+const int MENU_COUNT = 8;
 const int MENU_PAGE_SIZE = 4;
 int menuIndex = 0;
 int pickIndex = 0;
@@ -139,14 +139,17 @@ Mode formatReturn = MODE_MENU;     // where BACK goes
 
 bool undoFailed = false;   // shows an error on the undo screen
 
-// REVIEW ROLL: the current roll's saved shots, oldest first
+// REVIEW ROLL / PAST ROLLS: one roll's saved shots, oldest first
 #define SHOT_ROWS 4        // rows visible at once
+int reviewRoll = -1;       // index in rolls[] of the roll being looked at
 struct ShotRow {
     int frame;
     char shutter[8];
     char aperture[8];
 };
 std::vector<ShotRow> shots;
+int pastCursor = 0;        // selected ended roll, newest first
+int pastTop = 0;           // first visible ended roll
 int shotCursor = 0;        // selected shot
 int shotTop = 0;           // first visible shot
 bool shotsFailed = false;  // the log couldn't be read
@@ -197,6 +200,15 @@ int nthActive(int n) {
 }
 
 bool remountCard();
+
+int pastCount() { return rollCount - activeCount(); }
+
+// index into rolls[] of the nth ended roll, newest first, or -1
+int nthPast(int n) {
+    for (int i = rollCount - 1; i >= 0; i--)
+        if (!rolls[i].active && n-- == 0) return i;
+    return -1;
+}
 
 // iso > 0 is written as a third column, a non-empty nick as a fourth
 bool appendRollEvent(const char* id, const char* event, int iso = 0, const char* nick = "") {
@@ -564,17 +576,17 @@ void selectShot(int n) {
     if (shotCursor >= shotTop + SHOT_ROWS) shotTop = shotCursor - SHOT_ROWS + 1;
 }
 
-// Read the current roll's shots from the card
+// Read the shots of the roll being looked at from the card
 void loadShots() {
     shots.clear();
     shotsFailed = true;
     if (cardLoaded && !sdReady) remountCard();
-    if (!sdReady || currentRoll < 0) return;
+    if (!sdReady || reviewRoll < 0) return;
     File f = SD.open(LOG_FILE, FILE_READ);
     if (!f) return;
 
     char prefix[12];
-    snprintf(prefix, sizeof(prefix), "%s,", rolls[currentRoll].id);
+    snprintf(prefix, sizeof(prefix), "%s,", rolls[reviewRoll].id);
     while (f.available()) {
         String line = f.readStringUntil('\n');
         if (!line.startsWith(prefix)) continue;
@@ -611,7 +623,7 @@ bool saveShotEdit() {
     const ShotRow& s = selectedShot();
     if (strcmp(editedShutter(), s.shutter) == 0 && strcmp(editedAperture(), s.aperture) == 0)
         return true;   // unchanged
-    return sdReady && rewriteLoggedFrame(rolls[currentRoll].id, s.frame, editedShutter(), editedAperture());
+    return sdReady && rewriteLoggedFrame(rolls[reviewRoll].id, s.frame, editedShutter(), editedAperture());
 }
 
 // ---------- Display ----------
@@ -802,7 +814,7 @@ void drawNickname() {
 }
 
 void drawViewShots() {
-    const Roll& r = rolls[currentRoll];
+    const Roll& r = rolls[reviewRoll];
     char title[NICK_LEN + 1];
     if (r.nick[0]) snprintf(title, sizeof(title), "%s", r.nick);
     else           snprintf(title, sizeof(title), "ROLL %s", r.id + 1);
@@ -835,11 +847,38 @@ void drawViewShots() {
     drawControls(shots.empty() ? "BACK" : "EDIT", "DONE", false);
 }
 
+void drawPastRolls() {
+    drawHeader("PAST ROLLS");
+    int n = pastCount();
+    if (n == 0) display.drawStr(0, 32, "No past rolls yet");
+    else {
+        display.drawStr(73, 9, "SHOTS");
+        display.setFontMode(1);
+        for (int row = 0; row < SHOT_ROWS && pastTop + row < n; row++) {
+            const Roll& r = rolls[nthPast(pastTop + row)];
+            int y = 23 + row * 9;
+            char name[NICK_LEN + 1], line[32];
+            if (r.nick[0]) snprintf(name, sizeof(name), "%s", r.nick);
+            else           snprintf(name, sizeof(name), "ISO %d", r.iso);
+            snprintf(line, sizeof(line), "%s %-8.8s %2d", r.id, name, r.nextFrame - 1);
+            if (pastTop + row == pastCursor) {       // selected: black on white
+                display.drawBox(0, y - 8, 96, 9);
+                display.setDrawColor(0);
+            }
+            display.drawStr(2, y, line);
+            display.setDrawColor(1);
+        }
+        display.setFontMode(0);
+        drawScrollHints(pastTop > 0, pastTop + SHOT_ROWS < n);
+    }
+    drawControls("BACK", "OK", false);
+}
+
 void drawEditShot() {
     drawHeader(editFailed ? "SD ERROR" : "EDIT SHOT");
 
     char text[28];
-    snprintf(text, sizeof(text), "Shot %02d / Roll %s", selectedShot().frame, rolls[currentRoll].id + 1);
+    snprintf(text, sizeof(text), "Shot %02d / Roll %s", selectedShot().frame, rolls[reviewRoll].id + 1);
     display.setFont(u8g2_font_6x13B_tf);
     display.drawStr(0, 26, text);
 
@@ -938,6 +977,7 @@ void drawDisplay() {
         case MODE_SAVE_FAILED: drawSaveFailed(); break;
         case MODE_NO_CARD:     drawNoCard(); break;
         case MODE_FORMAT:      drawFormat(); break;
+        case MODE_PAST_ROLLS:  drawPastRolls(); break;
     }
     display.sendBuffer();
 }
@@ -976,6 +1016,15 @@ void handleMain(int i) {
     }
 }
 
+// Show a roll's shots, starting on the latest
+void openReview(int roll) {
+    reviewRoll = roll;
+    loadShots();
+    shotTop = 0;
+    selectShot((int)shots.size() - 1);
+    mode = MODE_VIEW_SHOTS;
+}
+
 void openFormat(Mode from) {
     formatReturn = from;
     formatHolding = false;
@@ -1006,12 +1055,13 @@ void handleMenu(int i) {
             mode = MODE_CONFIRM_END;
         }
         else if (menuIndex == 4) {                  // REVIEW ROLL
-            loadShots();
-            shotTop = 0;
-            selectShot((int)shots.size() - 1);      // start on the latest shot
-            mode = MODE_VIEW_SHOTS;
+            openReview(currentRoll);
         }
-        else if (menuIndex == 5) {                  // UNDO LAST SHOT
+        else if (menuIndex == 5) {                  // PAST ROLLS
+            pastCursor = pastTop = 0;
+            mode = MODE_PAST_ROLLS;
+        }
+        else if (menuIndex == 6) {                  // UNDO LAST SHOT
             undoFailed = false;
             mode = MODE_CONFIRM_UNDO;
         }
@@ -1079,17 +1129,31 @@ void handleNickname(int i) {
     }
 }
 
+void handlePastRolls(int i) {
+    int n = pastCount();
+    if (i == 4 || n == 0) {
+        if (i == 4 || i == 5) mode = MODE_MENU;
+        return;
+    }
+    if (i == 2) pastCursor = min(pastCursor + 1, n - 1);    // down = older
+    if (i == 3) pastCursor = max(pastCursor - 1, 0);        // up = newer
+    if (pastCursor < pastTop) pastTop = pastCursor;
+    if (pastCursor >= pastTop + SHOT_ROWS) pastTop = pastCursor - SHOT_ROWS + 1;
+    if (i == 5) openReview(nthPast(pastCursor));
+}
+
 void handleViewShots(int i) {
+    bool past = reviewRoll != currentRoll;       // opened from PAST ROLLS
     if (i == 2) selectShot(shotCursor + 1);      // down = newer
     if (i == 3) selectShot(shotCursor - 1);      // up = older
     if (i == 4) {
-        if (shots.empty()) mode = MODE_MENU;     // BACK
+        if (shots.empty()) mode = past ? MODE_PAST_ROLLS : MODE_MENU;   // BACK
         else {                                   // EDIT the selected shot
             startShotEdit();
             mode = MODE_EDIT_SHOT;
         }
     }
-    if (i == 5) mode = MODE_MAIN;                // DONE
+    if (i == 5) mode = past ? MODE_PAST_ROLLS : MODE_MAIN;              // DONE
 }
 
 void handleEditShot(int i) {
@@ -1181,6 +1245,7 @@ void handleButton(int i) {
         case MODE_SAVE_FAILED: handleSaveFailed(i); break;
         case MODE_NO_CARD:     handleNoCard(i); break;
         case MODE_FORMAT:      handleFormat(i); break;
+        case MODE_PAST_ROLLS:  handlePastRolls(i); break;
     }
 }
 

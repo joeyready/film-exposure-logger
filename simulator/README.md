@@ -5,14 +5,14 @@ Static browser prototype for the Film Exposure Logger interface. It mirrors the 
 ## Controls
 
 - **Left / Right:** toggle the editable field (Shutter or Aperture).
-- **Up / Down:** change the selected value (move through lists in menus). **Hold** to repeat: slow at first, then faster. Only Up/Down repeat, and only on the main, New Roll, Roll Name, Review Roll and Edit Shot screens.
+- **Up / Down:** change the selected value (move through lists in menus). **Hold** to repeat: slow at first, then faster. Only Up/Down repeat, and only on the main, New Roll, Roll Name, Review Roll, Past Rolls and Edit Shot screens.
 - **Menu / Back (button 5):** open the menu from the main screen; go back in menus.
 - **Shot / OK (button 6):** log the current frame on the main screen; confirm in menus.
 - Keyboard: arrow keys, Enter or Space for SHOT/OK, Esc or M for MENU/BACK.
 
 ## Screens
 
-Welcome (two seconds at start-up), Main, Menu, Switch Roll, New Roll (sets film ISO), Roll Name (optional nickname, up to 12 characters: letters, digits and `-+./`), Edit Roll Name (same entry screen, for the current roll; blank removes the name), End Roll (confirmation), Review Roll (shot number, aperture and shutter speed for the current roll; starts on the latest, Up/Down selects a shot, EDIT corrects it), Undo Last Shot (confirmation; deletes the current roll's most recent frame) and Format Card (hold OK for three seconds to erase everything). A nickname replaces "FILM LOGGER" on the main screen and appears in Switch Roll. ISO is set per roll, not on the main screen. Shutter, aperture and ISO lists match the firmware.
+Welcome (two seconds at start-up), Main, Menu, Switch Roll, New Roll (sets film ISO), Roll Name (optional nickname, up to 12 characters: letters, digits and `-+./`), Edit Roll Name (same entry screen, for the current roll; blank removes the name), End Roll (confirmation), Review Roll (shot number, aperture and shutter speed for the current roll; starts on the latest, Up/Down selects a shot, EDIT corrects it), Past Rolls (ended rolls, newest first; OK opens one like Review Roll), Undo Last Shot (confirmation; deletes the current roll's most recent frame) and Format Card (hold OK for three seconds to erase everything). A nickname replaces "FILM LOGGER" on the main screen and appears in Switch Roll. ISO is set per roll, not on the main screen. Shutter, aperture and ISO lists match the firmware.
 
 To test the "Shot not saved" warning, uncomment the `sdFail` checkbox in `index.html`, reload and tick it. OK returns to the same frame without logging it. Add `checked` to that checkbox to also see the no-card warning at start-up.
 

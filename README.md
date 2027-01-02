@@ -55,7 +55,7 @@ The U8g2 display library is installed automatically.
 | Menu / Back | Open the menu | Go back |
 | Shot / OK | Log the frame | Confirm |
 
-The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **Edit Roll Name** (renames the current roll; blank removes the name), **End Roll**, **Review Roll** (lists the current roll's shots, starting on the latest; Up / Down selects a shot, and Edit corrects its shutter speed or aperture) and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation). **Format Card** comes last: it erases everything on the SD card, so OK has to be held for three seconds. The menu shows four items per page; scroll past the last one to reach the next page.
+The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **Edit Roll Name** (renames the current roll; blank removes the name), **End Roll**, **Review Roll** (lists the current roll's shots, starting on the latest; Up / Down selects a shot, and Edit corrects its shutter speed or aperture), **Past Rolls** (the same for rolls you have ended, newest first) and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation). **Format Card** comes last: it erases everything on the SD card, so OK has to be held for three seconds. The menu shows four items per page; scroll past the last one to reach the next page.
 
 At power-on a welcome screen shows for two seconds while the SD card is read. If the card is missing or can't be read, a warning follows: OK tries again, Skip carries on, but shots won't save without a card. A card that is inserted but can't be read (for example because it isn't FAT32) can be formatted from that screen with Down.
 
