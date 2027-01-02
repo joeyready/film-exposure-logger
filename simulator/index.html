@@ -263,10 +263,11 @@
     const DEFAULT_ISO = 400;
     const MAX_ROLLS = 48;
     const MAX_FRAMES = 99;      // per roll
-    const menuItems = ["SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT"];
+    const menuItems = ["SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT", "FORMAT CARD"];
     const MENU_PAGE_SIZE = 4;
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
     const WELCOME_MS = 2000;    // how long the welcome screen stays up
+    const FORMAT_HOLD_MS = 3000; // FORMAT CARD: OK must be held down this long
     const SHOT_ROWS = 4;        // shots visible at once
 
     // Nickname entry (no commas, so the CSV can't break)
@@ -280,7 +281,7 @@
     const REPEAT_ACCEL_AFTER = 8;
 
     const S = {
-      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed
+      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed | format | formatting | formatted
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 12,
       apertureIndex: 7,
@@ -291,6 +292,7 @@
       menuIndex: 0,
       pickIndex: 0,
       jokeIndex: 0,
+      formatHeld: 0,         // how long OK has been down, for the progress bar
       shotCursor: 0,         // selected shot
       shotTop: 0,            // first visible shot
       editSetting: 0,        // 0 shutter, 1 aperture
@@ -553,6 +555,16 @@
         + txt(2, 45, 10, "Insert a card") + txt(2, 58, 10, "OK = TRY AGAIN")
         + sideLabels("SKIP", "OK");
     }
+    function drawFormat() {
+      return banner("ARE YOU SUUUURE?")
+        + txt(2, 29, 13, "ERASES EVERYTHING")
+        + txt(2, 40, 10, "NO FIXER FOR THIS") + txt(2, 51, 10, "HOLD OK 3 SEC")
+        + hline(2, 54, 100) + hline(2, 62, 100) + vline(2, 54, 9) + vline(101, 54, 9)
+        + box(4, 56, Math.min(S.formatHeld / FORMAT_HOLD_MS, 1) * 96, 5)
+        + sideLabels("BACK", "OK");
+    }
+    const drawFormatting = () => banner("FORMATTING...") + txt(2, 40, 13, "DON'T POWER OFF");
+    const drawFormatted = () => banner("CARD FORMATTED") + txt(2, 40, 13, "READY TO SHOOT");
     function drawSaveFailed() {
       const n = String(S.rolls[S.currentRoll].nextFrame).padStart(2, "0");
       return banner(`SHOT ${n} NOT SAVED`)
@@ -562,7 +574,7 @@
     }
 
     function render() {
-      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard }[S.mode];
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard, format: drawFormat, formatting: drawFormatting, formatted: drawFormatted }[S.mode];
       $("screen").innerHTML = draw();
       $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
       $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
@@ -595,6 +607,24 @@
     function handleNoCard(a) {
       if (a === "b5") S.mode = "main";                                 // SKIP: carry on without a card
       else if (a === "b6" && !$("sdFail")?.checked) S.mode = "main";   // OK: try again
+    }
+    function handleFormat(a) {
+      if (a === "b5") S.mode = "menu"; // BACK = cancel. Holding OK is handled by startHold()
+    }
+    function runFormat() {
+      S.mode = "formatting";
+      render();
+      setTimeout(() => {
+        if ($("sdFail")?.checked) { S.mode = "nocard"; render(); return; }
+        S.rolls = [];
+        S.exposures.length = 1;  // keep the headers
+        S.rollEvents.length = 1;
+        createRoll(isoValues[S.isoIndex]);
+        say("Card formatted. Starting again at roll 01.");
+        S.mode = "formatted";
+        render();
+        setTimeout(() => { S.mode = "main"; render(); }, 1500);
+      }, 1500);
     }
     function handleSaveFailed(a) {
       if (a === "b6") S.mode = "main"; // OK: same frame, nothing was logged
@@ -635,7 +665,8 @@
           selectShot(currentShots().length - 1); // start on the latest shot
           S.mode = "shots";
         }
-        else S.mode = "undo";
+        else if (S.menuIndex === 5) S.mode = "undo";
+        else { S.formatHeld = 0; S.mode = "format"; }
       }
     }
     function handlePick(a) {
@@ -722,7 +753,7 @@
     }
 
     function action(a) {
-      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard }[S.mode])(a);
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard, format: handleFormat, formatting: () => {}, formatted: () => {} }[S.mode])(a);
       render();
     }
 
@@ -735,12 +766,27 @@
     let hold = null; // { key, timer, count }
     function stopHold() {
       if (hold) { clearTimeout(hold.timer); hold = null; }
+      if (S.mode === "format" && S.formatHeld) { S.formatHeld = 0; render(); } // let go: cancel
     }
     function startHold(a, key) {
       stopHold();
+      const wasFormat = S.mode === "format"; // the press that opens the screen doesn't count
       action(a);
-      if (!isRepeatable(a)) return;
       const h = { key, count: 0, timer: null };
+      if (wasFormat && a === "b6") {
+        const start = performance.now();
+        const fill = () => {
+          if (hold !== h) return;
+          S.formatHeld = performance.now() - start;
+          if (S.formatHeld >= FORMAT_HOLD_MS) { hold = null; runFormat(); return; }
+          render();
+          h.timer = setTimeout(fill, 30);
+        };
+        hold = h;
+        fill();
+        return;
+      }
+      if (!isRepeatable(a)) return;
       const tick = () => {
         if (hold !== h || !isRepeatable(a)) return stopHold();
         action(a);

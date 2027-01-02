@@ -3,6 +3,8 @@
 #include <U8g2lib.h>
 #include <SPI.h>
 #include <SD.h>
+#include <sd_diskio.h>
+#include <ff.h>
 #include <vector>
 
 // OLED
@@ -71,7 +73,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -118,8 +120,8 @@ bool isRepeatable(int i) {
            mode == MODE_VIEW_SHOTS || mode == MODE_EDIT_SHOT;
 }
 
-const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT"};
-const int MENU_COUNT = 6;
+const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT", "FORMAT CARD"};
+const int MENU_COUNT = 7;
 const int MENU_PAGE_SIZE = 4;
 int menuIndex = 0;
 int pickIndex = 0;
@@ -127,6 +129,13 @@ int pickIndex = 0;
 const char* saveFailedJokes[] = {"NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"};
 int jokeIndex = 0;
 unsigned long shotTime = 0;   // uptime when SHOT was pressed
+
+// FORMAT CARD: OK must be held down this long
+#define FORMAT_HOLD_MS 3000
+bool formatHolding = false;
+unsigned long formatHoldStart = 0;
+unsigned long formatHeld = 0;      // how long OK has been down, for the progress bar
+Mode formatReturn = MODE_MENU;     // where BACK goes
 
 bool undoFailed = false;   // shows an error on the undo screen
 
@@ -396,6 +405,28 @@ bool remountCard() {
         ensureRoll();
     }
     return sdReady;
+}
+
+// Erase the whole card and put an empty FAT file system on it. SD.h can only
+// format a card it can't mount, so this calls the library underneath it.
+bool formatCard() {
+    SD.end();
+    sdReady = false;
+    uint8_t drive = sdcard_init(SD_CS, &SPI, 4000000);
+    if (drive == 0xFF) return false;
+
+    FRESULT result = FR_NOT_ENOUGH_CORE;
+    size_t size = 16384;               // a bigger buffer formats faster
+    void* work = malloc(size);
+    if (!work) work = malloc(size = FF_MAX_SS);
+    if (work) {
+        const char path[] = {(char)('0' + drive), ':', '\0'};
+        result = f_mkfs(path, FM_ANY, 0, work, size);
+        free(work);
+    }
+    sdcard_uninit(drive);
+    Serial.printf("FORMAT RESULT %d\n", (int)result);
+    return result == FR_OK;
 }
 
 bool logEndsWith(const String& text) {
@@ -853,9 +884,28 @@ void drawNoCard() {
     drawBanner(cardFound ? "CAN'T READ CARD" : "NO SD CARD");
     display.drawStr(2, 31, "SHOTS WON'T SAVE");
     display.setFont(u8g2_font_6x10_tf);
-    display.drawStr(2, 45, cardFound ? "Check it's FAT32" : "Insert a card");
-    display.drawStr(2, 58, "OK = TRY AGAIN");
+    display.drawStr(2, 45, cardFound ? "OK = TRY AGAIN" : "Insert a card");
+    display.drawStr(2, 58, cardFound ? "DOWN = FORMAT" : "OK = TRY AGAIN");
     drawSideLabels("SKIP", "OK");
+}
+
+void drawFormat() {
+    drawBanner("ARE YOU SUUUURE?");
+    display.drawStr(2, 29, "ERASES EVERYTHING");
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(2, 40, "NO FIXER FOR THIS");
+    display.drawStr(2, 51, "HOLD OK 3 SEC");
+    display.drawFrame(2, 54, 100, 9);
+    if (formatHolding) display.drawBox(4, 56, min(formatHeld, (unsigned long)FORMAT_HOLD_MS) * 96 / FORMAT_HOLD_MS, 5);
+    drawSideLabels("BACK", "OK");
+}
+
+// Full-screen message with no buttons, shown right away
+void showNotice(const char* title, const char* text) {
+    display.clearBuffer();
+    drawBanner(title);
+    display.drawStr(2, 40, text);
+    display.sendBuffer();
 }
 
 void drawSaveFailed() {
@@ -887,6 +937,7 @@ void drawDisplay() {
         case MODE_EDIT_SHOT:   drawEditShot(); break;
         case MODE_SAVE_FAILED: drawSaveFailed(); break;
         case MODE_NO_CARD:     drawNoCard(); break;
+        case MODE_FORMAT:      drawFormat(); break;
     }
     display.sendBuffer();
 }
@@ -925,6 +976,12 @@ void handleMain(int i) {
     }
 }
 
+void openFormat(Mode from) {
+    formatReturn = from;
+    formatHolding = false;
+    mode = MODE_FORMAT;
+}
+
 void handleMenu(int i) {
     if (i == 4) mode = MODE_MAIN;                                       // BACK
     if (i == 2) menuIndex = (menuIndex + 1) % MENU_COUNT;               // down
@@ -954,9 +1011,12 @@ void handleMenu(int i) {
             selectShot((int)shots.size() - 1);      // start on the latest shot
             mode = MODE_VIEW_SHOTS;
         }
-        else {                                      // UNDO LAST SHOT
+        else if (menuIndex == 5) {                  // UNDO LAST SHOT
             undoFailed = false;
             mode = MODE_CONFIRM_UNDO;
+        }
+        else {                                      // FORMAT CARD
+            openFormat(MODE_MENU);
         }
     }
 }
@@ -1054,6 +1114,7 @@ void handleEditShot(int i) {
 // Power-on warning when the card is missing or can't be read
 void handleNoCard(int i) {
     if (i == 4) mode = MODE_MAIN;       // SKIP: carry on without a card
+    if (i == 2 && cardFound) openFormat(MODE_NO_CARD);   // DOWN: format an unreadable card
     if (i == 5) {                       // OK: try again
         if (remountCard()) {
             useLastSettings();
@@ -1062,6 +1123,44 @@ void handleNoCard(int i) {
             cardFound = cardAnswers();
         }
     }
+}
+
+void handleFormat(int i) {
+    if (i == 4) {                       // BACK = cancel
+        formatHolding = false;
+        mode = formatReturn;
+    }
+    if (i == 5) {                       // OK: start filling the bar
+        formatHolding = true;
+        formatHoldStart = millis();
+        formatHeld = 0;
+    }
+}
+
+void runFormat() {
+    showNotice("FORMATTING...", "DON'T POWER OFF");
+    bool ok = formatCard();
+    cardLoaded = false;                 // forget the old rolls, whatever is on the card now
+    if (ok && remountCard()) {
+        showNotice("CARD FORMATTED", "READY TO SHOOT");
+        delay(1500);
+        mode = MODE_MAIN;
+    } else {
+        cardFound = cardAnswers();
+        mode = MODE_NO_CARD;
+    }
+}
+
+// Called from every loop(): format once OK has been held long enough
+void updateFormatHold(unsigned long now) {
+    if (mode != MODE_FORMAT || !formatHolding) return;
+    formatHeld = now - formatHoldStart;
+    if (lastStates[5] == HIGH) formatHolding = false;       // let go: cancel
+    else if (formatHeld >= FORMAT_HOLD_MS) {
+        formatHolding = false;
+        runFormat();
+    }
+    drawDisplay();
 }
 
 void handleSaveFailed(int i) {
@@ -1081,6 +1180,7 @@ void handleButton(int i) {
         case MODE_EDIT_SHOT:   handleEditShot(i); break;
         case MODE_SAVE_FAILED: handleSaveFailed(i); break;
         case MODE_NO_CARD:     handleNoCard(i); break;
+        case MODE_FORMAT:      handleFormat(i); break;
     }
 }
 
@@ -1156,5 +1256,6 @@ void loop() {
         lastStates[i] = currentState;
     }
 
+    updateFormatHold(millis());
     delay(5);
 }
