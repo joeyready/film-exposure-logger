@@ -59,6 +59,8 @@
       white-space: pre;
     }
     .screen .ln { position: absolute; background: var(--white); }
+    .screen.dim > * { opacity: 0.35; }                  /* screen sleep */
+    .screen.off > * { visibility: hidden; }
     .screen .inv { color: var(--screen); }              /* black on a white box */
     .screen .inv .ln { background: var(--screen); }
 
@@ -268,6 +270,8 @@
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
     const WELCOME_MS = 2000;    // how long the welcome screen stays up
     const FORMAT_HOLD_MS = 3000; // FORMAT CARD: OK must be held down this long
+    const DIM_AFTER_MS = 30000;   // screen sleep: dim after 30 seconds without a press
+    const OFF_AFTER_MS = 120000;  // and turn off after 2 minutes
     const SHOT_ROWS = 4;        // shots visible at once
 
     // Nickname entry (no commas, so the CSV can't break)
@@ -802,6 +806,21 @@
     const isRepeatable = (a) =>
       (a === "up" || a === "down") && ["main", "newroll", "nickname", "shots", "editshot", "past"].includes(S.mode);
 
+    let lastActivity = performance.now();
+    let screenState = "on"; // on | dim | off
+    function setScreen(s) {
+      if (s === screenState) return;
+      screenState = s;
+      $("screen").className = s === "on" ? "screen" : `screen ${s}`;
+      if (s === "off") say("The screen is asleep to save power. Press any button to wake it.");
+    }
+    function updateScreen() {
+      if (hold) lastActivity = performance.now();
+      const idle = performance.now() - lastActivity;
+      setScreen(idle >= OFF_AFTER_MS ? "off" : idle >= DIM_AFTER_MS ? "dim" : "on");
+    }
+    setInterval(updateScreen, 250);
+
     let hold = null; // { key, timer, count }
     function stopHold() {
       if (hold) { clearTimeout(hold.timer); hold = null; }
@@ -809,6 +828,10 @@
     }
     function startHold(a, key) {
       stopHold();
+      const wasOff = screenState === "off";
+      lastActivity = performance.now();
+      setScreen("on");
+      if (wasOff) { say("Screen on. That press only woke it up."); return; }
       const wasFormat = S.mode === "format"; // the press that opens the screen doesn't count
       action(a);
       const h = { key, count: 0, timer: null };

@@ -59,6 +59,8 @@ The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), 
 
 At power-on a welcome screen shows for two seconds while the SD card is read. If the card is missing or can't be read, a warning follows: OK tries again, Skip carries on, but shots won't save without a card. A card that is inserted but can't be read (for example because it isn't FAT32) can be formatted from that screen with Down.
 
+The screen dims after 30 seconds without a button press and turns off after two minutes. Any button wakes it, and that press does nothing else, so press Shot again to log a frame.
+
 A roll holds up to 99 frames. After that the main screen shows **FULL** and Shot does nothing until you switch rolls, start a new one or undo a shot.
 
 If a shot can't be saved, a full-screen warning stays up until you press OK. The frame number does not advance: check the SD card, then press Shot again to log that frame.

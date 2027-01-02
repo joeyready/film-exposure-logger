@@ -49,6 +49,16 @@ int shutterIndex = 12;   // 1/125
 int apertureIndex = 7;   // f/5.6
 int isoIndex = 3;        // ISO choice in the NEW ROLL screen (400)
 
+// Screen sleep, counted from the last time a button was down
+#define DIM_AFTER_MS   30000UL    // 30 seconds
+#define OFF_AFTER_MS  120000UL    // 2 minutes
+#define CONTRAST_NORMAL 0x6F      // the display's own default
+#define CONTRAST_DIM    1
+enum ScreenState { SCREEN_ON, SCREEN_DIM, SCREEN_OFF };
+ScreenState screenState = SCREEN_ON;
+unsigned long lastActivity = 0;
+bool wakePress[6] = {false, false, false, false, false, false};   // ignored until let go
+
 // Debounce: a button only changes state after its pin has been steady this long
 #define DEBOUNCE_MS 30
 
@@ -1259,6 +1269,22 @@ bool debounce(int i, bool raw, unsigned long now) {
     return (now - rawChangedAt[i] >= DEBOUNCE_MS) ? raw : lastStates[i];
 }
 
+// ---------- Screen sleep ----------
+
+void setScreen(ScreenState s) {
+    if (s == screenState) return;
+    if (s != SCREEN_OFF) display.setContrast(s == SCREEN_DIM ? CONTRAST_DIM : CONTRAST_NORMAL);
+    display.setPowerSave(s == SCREEN_OFF ? 1 : 0);
+    screenState = s;
+}
+
+// Called from every loop(): dim, then turn off, once no button has been down for a while
+void updateScreen() {
+    for (int i = 0; i < 6; i++) if (lastStates[i] == LOW) lastActivity = millis();
+    unsigned long idle = millis() - lastActivity;
+    setScreen(idle >= OFF_AFTER_MS ? SCREEN_OFF : idle >= DIM_AFTER_MS ? SCREEN_DIM : SCREEN_ON);
+}
+
 // ---------- Arduino ----------
 
 void setup() {
@@ -1292,6 +1318,7 @@ void setup() {
     // The card was read behind the welcome screen; wait out what's left of its time
     while (millis() - welcomeAt < WELCOME_MS) delay(10);
     drawDisplay();
+    lastActivity = millis();
     Serial.println("FILM EXPOSURE LOGGER READY");
 }
 
@@ -1302,7 +1329,15 @@ void loop() {
         unsigned long now = millis();   // read per button: handling one can take a while
         bool currentState = debounce(i, digitalRead(pins[i]), now);
 
-        if (currentState == LOW && lastStates[i] == HIGH) {
+        if (currentState == HIGH) wakePress[i] = false;
+
+        if (currentState == LOW && lastStates[i] == HIGH && screenState == SCREEN_OFF) {
+            // This press only wakes the screen
+            wakePress[i] = true;
+            setScreen(SCREEN_ON);
+        } else if (wakePress[i]) {
+            // Still holding the button that woke the screen
+        } else if (currentState == LOW && lastStates[i] == HIGH) {
             // New press
             handleButton(i);
             drawDisplay();
@@ -1322,5 +1357,6 @@ void loop() {
     }
 
     updateFormatHold(millis());
+    updateScreen();
     delay(5);
 }

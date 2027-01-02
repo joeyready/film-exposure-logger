@@ -16,6 +16,8 @@ Welcome (two seconds at start-up), Main, Menu, Switch Roll, New Roll (sets film 
 
 To test the "Shot not saved" warning, uncomment the `sdFail` checkbox in `index.html`, reload and tick it. OK returns to the same frame without logging it. Add `checked` to that checkbox to also see the no-card warning at start-up.
 
+The screen dims after 30 seconds without a press and turns off after two minutes, like the device. The press that wakes it does nothing else.
+
 The page also shows live previews of `exposures.csv` and `rolls.csv`, with download buttons.
 
 ## Run locally
