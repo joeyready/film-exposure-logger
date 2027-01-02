@@ -5,7 +5,7 @@ Static browser prototype for the Film Exposure Logger interface. It mirrors the 
 ## Controls
 
 - **Left / Right:** toggle the editable field (Shutter or Aperture).
-- **Up / Down:** change the selected value (move through lists in menus). **Hold** to repeat: slow at first, then faster. Only Up/Down repeat, and only on the main, New Roll, Roll Name, Review Roll, Past Rolls and Edit Shot screens.
+- **Up / Down:** change the selected value (move through lists in menus). **Hold** to repeat: slow at first, then faster. Only Up/Down repeat, and only on the main, New Roll, Roll Name, Switch Roll, Review Roll, Past Rolls and Edit Shot screens.
 - **Menu / Back (button 5):** open the menu from the main screen; go back in menus.
 - **Shot / OK (button 6):** log the current frame on the main screen; confirm in menus.
 - Keyboard: arrow keys, Enter or Space for SHOT/OK, Esc or M for MENU/BACK.

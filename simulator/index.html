@@ -295,6 +295,7 @@
       editingNick: false,    // true = editing the current roll, false = naming a new one
       menuIndex: 0,
       pickIndex: 0,
+      pickTop: 0,            // first visible roll in SWITCH ROLL
       jokeIndex: 0,
       formatHeld: 0,         // how long OK has been down, for the progress bar
       reviewRoll: 0,         // roll being looked at in REVIEW ROLL / PAST ROLLS
@@ -390,11 +391,13 @@
       c[3] = apertures[S.editAperture];
       S.exposures[i] = c.join(",");
     }
+    // First visible row of a list, moved just enough to show the selected one
+    const keepVisible = (cursor, top) =>
+      cursor < top ? cursor : cursor >= top + SHOT_ROWS ? cursor - SHOT_ROWS + 1 : top;
     // Select a shot (clamped to the list) and scroll just enough to show it
     function selectShot(n) {
       S.shotCursor = Math.max(0, Math.min(n, reviewShots().length - 1));
-      if (S.shotCursor < S.shotTop) S.shotTop = S.shotCursor;
-      if (S.shotCursor >= S.shotTop + SHOT_ROWS) S.shotTop = S.shotCursor - SHOT_ROWS + 1;
+      S.shotTop = keepVisible(S.shotCursor, S.shotTop);
     }
 
     // ---------- Display (128x64 pixel coordinates) ----------
@@ -455,41 +458,47 @@
     // Arrows right of the rows hint at more items above / below
     const scrollHints = (above, below) =>
       (above ? txt(100, 23, 8, "▲", true) : "") + (below ? txt(100, 51, 8, "▼", true) : "");
+    // One line of a list; the selected one is black on white
+    function listRow(row, s, selected) {
+      const y = 23 + row * 9;
+      const text = txt(2, y, 10, s);
+      return selected ? box(0, y - 8, 96, 9) + `<div class="inv">${text}</div>` : text;
+    }
+    // A roll in SWITCH ROLL / PAST ROLLS: id, name (or ISO) and shots taken
+    function rollRow(row, i, selected) {
+      const r = S.rolls[i];
+      const name = (r.nick || `ISO ${r.iso}`).slice(0, 8).padEnd(8);
+      return listRow(row, `${r.id}${i === S.currentRoll ? "*" : " "}${name} ${String(r.nextFrame - 1).padStart(2)}`, selected);
+    }
     function drawMenu() {
       let out = header("MENU");
       const page = Math.floor(S.menuIndex / MENU_PAGE_SIZE);
       const top = page * MENU_PAGE_SIZE;
       menuItems.slice(top, top + MENU_PAGE_SIZE).forEach((item, row) => {
-        const y = 23 + row * 9;
-        if (top + row === S.menuIndex) out += txt(0, y, 10, "&gt;");
-        out += txt(10, y, 10, item);
+        out += listRow(row, item, top + row === S.menuIndex);
       });
       out += txt(85, 9, 10, `${page + 1}/${Math.ceil(menuItems.length / MENU_PAGE_SIZE)}`);
       out += scrollHints(top > 0, top + MENU_PAGE_SIZE < menuItems.length);
       return out + controls("BACK", "OK", false);
     }
     function drawPick() {
-      let out = header("SWITCH ROLL");
+      let out = header("SWITCH ROLL") + txt(73, 9, 10, "SHOTS");
       const n = activeCount();
-      const top = S.pickIndex > 3 ? S.pickIndex - 3 : 0;
-      for (let row = 0; row < 4 && top + row < n; row++) {
-        const i = nthActive(top + row);
-        const r = S.rolls[i];
-        const y = 23 + row * 9;
-        const mark = i === S.currentRoll ? " *" : "";
-        const line = r.nick
-          ? `${r.id} ${r.nick.slice(0, 9)}${mark}`
-          : `${r.id} ${r.iso} ${rollFull(r) ? "FULL" : `FR${String(r.nextFrame).padStart(3, "0")}`}${mark}`;
-        if (top + row === S.pickIndex) out += txt(0, y, 10, "&gt;");
-        out += txt(10, y, 10, line);
-      }
+      const top = S.pickTop;
+      for (let row = 0; row < SHOT_ROWS && top + row < n; row++)
+        out += rollRow(row, nthActive(top + row), top + row === S.pickIndex);
+      if (n === 1) out += txt(2, 41, 10, "No others open");
+      out += scrollHints(top > 0, top + SHOT_ROWS < n);
       return out + controls("BACK", "OK", false);
     }
     function drawConfirm() {
       let out = header("END ROLL");
-      out += txt(0, 32, 10, `End ${S.rolls[S.currentRoll].id}?`);
-      out += txt(0, 46, 10, "OK = YES") + txt(0, 56, 10, "BACK = CANCEL");
-      return out + controls("BACK", "OK", false);
+      out += txt(0, 26, 10, `End ${S.rolls[S.currentRoll].id}?`);
+      // What you'll be shooting on afterwards (see endCurrentRoll)
+      const next = S.rolls.find((r, i) => r.active && i !== S.currentRoll);
+      out += txt(0, 37, 10, next ? `Next roll: ${next.id}` : `New roll ISO ${isoValues[S.isoIndex]}`);
+      out += txt(0, 50, 10, "OK = YES") + txt(0, 61, 10, "BACK = CANCEL");
+      return out + sideLabels("BACK", "OK");
     }
     function drawUndo() {
       const r = S.rolls[S.currentRoll];
@@ -500,7 +509,7 @@
         out += txt(0, 38, 10, "OK = YES");
       }
       out += txt(0, 49, 10, "BACK = CANCEL");
-      return out + controls("BACK", "OK", false);
+      return out + sideLabels("BACK", "OK");
     }
     function drawNewRoll() {
       let out = header("NEW ROLL");
@@ -549,12 +558,7 @@
         const top = S.pastTop;
         out += txt(73, 9, 10, "SHOTS");
         past.slice(top, top + SHOT_ROWS).forEach((i, row) => {
-          const r = S.rolls[i];
-          const y = 23 + row * 9;
-          const name = (r.nick || `ISO ${r.iso}`).slice(0, 8).padEnd(8);
-          const text = txt(2, y, 10, `${r.id} ${name} ${String(r.nextFrame - 1).padStart(2)}`);
-          out += top + row === S.pastCursor // selected: black on white
-            ? box(0, y - 8, 96, 9) + `<div class="inv">${text}</div>` : text;
+          out += rollRow(row, i, top + row === S.pastCursor);
         });
         out += scrollHints(top > 0, top + SHOT_ROWS < past.length);
       }
@@ -681,6 +685,7 @@
           S.mode = "pick";
           S.pickIndex = 0;
           for (let k = 0; k < activeCount(); k++) if (nthActive(k) === S.currentRoll) S.pickIndex = k;
+          S.pickTop = keepVisible(S.pickIndex, 0);
         } else if (S.menuIndex === 1) { initNickEntry(); S.editingNick = false; S.mode = "newroll"; }
         else if (S.menuIndex === 2) {
           initNickEntry(S.rolls[S.currentRoll].nick);
@@ -697,13 +702,14 @@
     function handlePick(a) {
       const n = activeCount();
       if (a === "b5") S.mode = "menu";
-      else if (a === "down") S.pickIndex = (S.pickIndex + 1) % n;
-      else if (a === "up") S.pickIndex = (S.pickIndex + n - 1) % n;
+      else if (a === "down") S.pickIndex = Math.min(S.pickIndex + 1, n - 1);
+      else if (a === "up") S.pickIndex = Math.max(S.pickIndex - 1, 0);
       else if (a === "b6") {
         S.currentRoll = nthActive(S.pickIndex);
         S.mode = "main";
         say(`Switched to ${S.rolls[S.currentRoll].id}.`);
       }
+      S.pickTop = keepVisible(S.pickIndex, S.pickTop);
     }
     function handleConfirm(a) {
       if (a === "b5") S.mode = "menu";
@@ -765,8 +771,7 @@
       if (!past.length) return;
       if (a === "down") S.pastCursor = Math.min(S.pastCursor + 1, past.length - 1); // older
       else if (a === "up") S.pastCursor = Math.max(S.pastCursor - 1, 0);            // newer
-      if (S.pastCursor < S.pastTop) S.pastTop = S.pastCursor;
-      if (S.pastCursor >= S.pastTop + SHOT_ROWS) S.pastTop = S.pastCursor - SHOT_ROWS + 1;
+      S.pastTop = keepVisible(S.pastCursor, S.pastTop);
       if (a === "b6") openReview(past[S.pastCursor]);
     }
     function handleShots(a) {
@@ -804,7 +809,7 @@
     // Only UP/DOWN, and only on screens that clamp at the ends.
     // SHOT, MENU, OK and BACK never repeat, so SHOT can't double-log a frame.
     const isRepeatable = (a) =>
-      (a === "up" || a === "down") && ["main", "newroll", "nickname", "shots", "editshot", "past"].includes(S.mode);
+      (a === "up" || a === "down") && ["main", "newroll", "nickname", "shots", "editshot", "past", "pick"].includes(S.mode);
 
     let lastActivity = performance.now();
     let screenState = "on"; // on | dim | off

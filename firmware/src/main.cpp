@@ -127,7 +127,8 @@ int repeatCount[6] = {0, 0, 0, 0, 0, 0};
 bool isRepeatable(int i) {
     if (i != 2 && i != 3) return false;
     return mode == MODE_MAIN || mode == MODE_NEW_ROLL || mode == MODE_NICKNAME ||
-           mode == MODE_VIEW_SHOTS || mode == MODE_EDIT_SHOT || mode == MODE_PAST_ROLLS;
+           mode == MODE_VIEW_SHOTS || mode == MODE_EDIT_SHOT || mode == MODE_PAST_ROLLS ||
+           mode == MODE_PICK_ROLL;
 }
 
 const char* menuItems[] = {"SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "PAST ROLLS", "UNDO LAST SHOT", "FORMAT CARD"};
@@ -135,6 +136,7 @@ const int MENU_COUNT = 8;
 const int MENU_PAGE_SIZE = 4;
 int menuIndex = 0;
 int pickIndex = 0;
+int pickTop = 0;   // first visible roll in SWITCH ROLL
 // Shown at random when a shot can't be saved (17 characters max)
 const char* saveFailedJokes[] = {"NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"};
 int jokeIndex = 0;
@@ -579,11 +581,16 @@ bool undoLastShot() {
     return true;
 }
 
+// Scroll a list just enough to show the selected row
+void keepVisible(int cursor, int& top) {
+    if (cursor < top) top = cursor;
+    if (cursor >= top + SHOT_ROWS) top = cursor - SHOT_ROWS + 1;
+}
+
 // Select a shot (clamped to the list) and scroll just enough to show it
 void selectShot(int n) {
     shotCursor = max(0, min(n, (int)shots.size() - 1));
-    if (shotCursor < shotTop) shotTop = shotCursor;
-    if (shotCursor >= shotTop + SHOT_ROWS) shotTop = shotCursor - SHOT_ROWS + 1;
+    keepVisible(shotCursor, shotTop);
 }
 
 // Read the shots of the roll being looked at from the card
@@ -726,6 +733,30 @@ void drawScrollHints(bool above, bool below) {
     if (below) display.drawTriangle(97, 44, 103, 44, 100, 50);
 }
 
+// One line of a list; the selected one is black on white
+void drawRow(int row, const char* text, bool selected) {
+    int y = 23 + row * 9;
+    display.setFont(u8g2_font_6x10_tf);
+    display.setFontMode(1);              // no background behind letters
+    if (selected) {
+        display.drawBox(0, y - 8, 96, 9);
+        display.setDrawColor(0);
+    }
+    display.drawStr(2, y, text);
+    display.setDrawColor(1);
+    display.setFontMode(0);
+}
+
+// A roll in SWITCH ROLL / PAST ROLLS: id, name (or ISO) and shots taken
+void drawRollRow(int row, int i, bool selected) {
+    const Roll& r = rolls[i];
+    char name[NICK_LEN + 1], line[32];
+    if (r.nick[0]) snprintf(name, sizeof(name), "%s", r.nick);
+    else           snprintf(name, sizeof(name), "ISO %d", r.iso);
+    snprintf(line, sizeof(line), "%s%c%-8.8s %2d", r.id, i == currentRoll ? '*' : ' ', name, r.nextFrame - 1);
+    drawRow(row, line, selected);
+}
+
 void drawMenu() {
     drawHeader("MENU");
     display.setFont(u8g2_font_6x10_tf);
@@ -733,9 +764,7 @@ void drawMenu() {
     int page = menuIndex / MENU_PAGE_SIZE;
     int top = page * MENU_PAGE_SIZE;
     for (int i = top; i < MENU_COUNT && i < top + MENU_PAGE_SIZE; i++) {
-        int y = 23 + (i - top) * 9;
-        if (i == menuIndex) display.drawStr(0, y, ">");
-        display.drawStr(10, y, menuItems[i]);
+        drawRow(i - top, menuItems[i], i == menuIndex);
     }
     char pageText[12];
     snprintf(pageText, sizeof(pageText), "%d/%d", page + 1,
@@ -747,37 +776,33 @@ void drawMenu() {
 
 void drawPickRoll() {
     drawHeader("SWITCH ROLL");
-    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(73, 9, "SHOTS");
     int n = activeCount();
-    int top = pickIndex > 3 ? pickIndex - 3 : 0;
-    for (int row = 0; row < 4 && top + row < n; row++) {
-        int i = nthActive(top + row);
-        int y = 23 + row * 9;
-        char line[24];
-        if (rolls[i].nick[0])
-            snprintf(line, sizeof(line), "%s %.9s%s", rolls[i].id, rolls[i].nick,
-                    i == currentRoll ? " *" : "");
-        else if (rollFull(i))
-            snprintf(line, sizeof(line), "%s %d FULL%s", rolls[i].id, rolls[i].iso,
-                    i == currentRoll ? " *" : "");
-        else
-            sprintf(line, "%s %d FR%03d%s", rolls[i].id, rolls[i].iso, rolls[i].nextFrame,
-                    i == currentRoll ? " *" : "");
-        if (top + row == pickIndex) display.drawStr(0, y, ">");
-        display.drawStr(10, y, line);
-    }
+    for (int row = 0; row < SHOT_ROWS && pickTop + row < n; row++)
+        drawRollRow(row, nthActive(pickTop + row), pickTop + row == pickIndex);
+    if (n == 1) display.drawStr(2, 41, "No others open");
+    drawScrollHints(pickTop > 0, pickTop + SHOT_ROWS < n);
     drawControls("BACK", "OK", false);
 }
 
 void drawConfirmEnd() {
     drawHeader("END ROLL");
-    display.setFont(u8g2_font_6x10_tf);
     char line[24];
-    sprintf(line, "End %s?", rolls[currentRoll].id);
-    display.drawStr(0, 32, line);
-    display.drawStr(0, 46, "OK = YES");
-    display.drawStr(0, 56, "BACK = CANCEL");
-    drawControls("BACK", "OK", false);
+    snprintf(line, sizeof(line), "End %s?", rolls[currentRoll].id);
+    display.drawStr(0, 26, line);
+
+    // What you'll be shooting on afterwards (see endCurrentRoll)
+    if (activeCount() == 1) snprintf(line, sizeof(line), "New roll ISO %d", isoValues[isoIndex]);
+    else {
+        int next = nthActive(0);
+        if (next == currentRoll) next = nthActive(1);
+        snprintf(line, sizeof(line), "Next roll: %s", rolls[next].id);
+    }
+    display.drawStr(0, 37, line);
+
+    display.drawStr(0, 50, "OK = YES");
+    display.drawStr(0, 61, "BACK = CANCEL");
+    drawSideLabels("BACK", "OK");
 }
 
 void drawConfirmUndo() {
@@ -794,7 +819,7 @@ void drawConfirmUndo() {
         display.drawStr(0, 38, undoFailed ? "OK = RETRY" : "OK = YES");
     }
     display.drawStr(0, 49, "BACK = CANCEL");
-    drawControls("BACK", "OK", false);
+    drawSideLabels("BACK", "OK");
 }
 
 void drawNewRoll() {
@@ -863,22 +888,8 @@ void drawPastRolls() {
     if (n == 0) display.drawStr(0, 32, "No past rolls yet");
     else {
         display.drawStr(73, 9, "SHOTS");
-        display.setFontMode(1);
-        for (int row = 0; row < SHOT_ROWS && pastTop + row < n; row++) {
-            const Roll& r = rolls[nthPast(pastTop + row)];
-            int y = 23 + row * 9;
-            char name[NICK_LEN + 1], line[32];
-            if (r.nick[0]) snprintf(name, sizeof(name), "%s", r.nick);
-            else           snprintf(name, sizeof(name), "ISO %d", r.iso);
-            snprintf(line, sizeof(line), "%s %-8.8s %2d", r.id, name, r.nextFrame - 1);
-            if (pastTop + row == pastCursor) {       // selected: black on white
-                display.drawBox(0, y - 8, 96, 9);
-                display.setDrawColor(0);
-            }
-            display.drawStr(2, y, line);
-            display.setDrawColor(1);
-        }
-        display.setFontMode(0);
+        for (int row = 0; row < SHOT_ROWS && pastTop + row < n; row++)
+            drawRollRow(row, nthPast(pastTop + row), pastTop + row == pastCursor);
         drawScrollHints(pastTop > 0, pastTop + SHOT_ROWS < n);
     }
     drawControls("BACK", "OK", false);
@@ -1051,6 +1062,8 @@ void handleMenu(int i) {
             pickIndex = 0;
             for (int n = 0; n < activeCount(); n++)
                 if (nthActive(n) == currentRoll) pickIndex = n;
+            pickTop = 0;
+            keepVisible(pickIndex, pickTop);
         }       else if (menuIndex == 1) {                // NEW ROLL
                     initNickEntry();
                     editingNick = false;
@@ -1084,8 +1097,9 @@ void handleMenu(int i) {
 void handlePickRoll(int i) {
     int n = activeCount();
     if (i == 4) mode = MODE_MENU;                       // BACK
-    if (i == 2) pickIndex = (pickIndex + 1) % n;        // down
-    if (i == 3) pickIndex = (pickIndex + n - 1) % n;    // up
+    if (i == 2) pickIndex = min(pickIndex + 1, n - 1);  // down
+    if (i == 3) pickIndex = max(pickIndex - 1, 0);      // up
+    keepVisible(pickIndex, pickTop);
     if (i == 5) {                                       // OK
         currentRoll = nthActive(pickIndex);
         mode = MODE_MAIN;
@@ -1147,8 +1161,7 @@ void handlePastRolls(int i) {
     }
     if (i == 2) pastCursor = min(pastCursor + 1, n - 1);    // down = older
     if (i == 3) pastCursor = max(pastCursor - 1, 0);        // up = newer
-    if (pastCursor < pastTop) pastTop = pastCursor;
-    if (pastCursor >= pastTop + SHOT_ROWS) pastTop = pastCursor - SHOT_ROWS + 1;
+    keepVisible(pastCursor, pastTop);
     if (i == 5) openReview(nthPast(pastCursor));
 }
 
