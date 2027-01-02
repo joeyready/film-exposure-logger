@@ -42,7 +42,7 @@ const int   isoValues[] = {50, 100, 200, 400, 800, 1600, 3200};
 
 int shutterIndex = 12;   // 1/125
 int apertureIndex = 7;   // f/5.6
-int isoIndex = 2;        // ISO choice in the NEW ROLL screen (400)
+int isoIndex = 3;        // ISO choice in the NEW ROLL screen (400)
 
 bool lastStates[6] = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};
 
