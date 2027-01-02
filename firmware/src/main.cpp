@@ -147,8 +147,8 @@ struct MenuItem {
     void (*open)();
 };
 const MenuItem menuItems[] = {
-    {"REVIEW ROLL",    openReviewRoll},
     {"UNDO LAST SHOT", openUndo},
+    {"REVIEW ROLL",    openReviewRoll},
     {"SWITCH ROLL",    openSwitchRoll},
     {"NEW ROLL",       openNewRoll},
     {"END ROLL",       openEndRoll},

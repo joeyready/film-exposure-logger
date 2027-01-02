@@ -145,7 +145,7 @@
     }
     .community[hidden] { display: none; }
 
-    .sd-fail { font-size: 13px; color: #ccc; }
+    .diagnostics { display: grid; gap: 6px; border: 1px dashed #555; border-radius: 8px; font-size: 13px; color: #ccc; }
     .logs { margin-top: 18px; display: grid; gap: 10px; }
     .log h2 {
       margin: 0 0 6px;
@@ -232,10 +232,13 @@
     </p>
 
     <div class="logs">
-      <!-- Uncomment to test the "Shot not saved" warning.
-           Add "checked" to the input to also see the no-card warning at start-up:
-      <label class="sd-fail"><input type="checkbox" id="sdFail"> Simulate SD card failure when logging a shot</label>
-      -->
+      <!-- DIAGNOSTICS: for testing only. Delete this line and the "END DIAGNOSTICS" line to show them.
+      <fieldset class="diagnostics">
+        <legend>Diagnostics</legend>
+        <label><input type="checkbox" id="sdFail"> SD card failure (shots don't save)</label>
+        <label><input type="checkbox" id="sleepSim"> Screen sleep (dims after 5 seconds, off after 10)</label>
+      </fieldset>
+      END DIAGNOSTICS -->
       <div class="log">
         <h2>exposures.csv <button type="button" id="dlExposures">Download</button></h2>
         <pre id="exposuresLog"></pre>
@@ -268,8 +271,8 @@
     // The main menu, top to bottom: same order as menuItems in the firmware.
     // Move a line to move the item; each name carries its own action.
     const menuItems = [
-      { name: "REVIEW ROLL",    open: () => openReview(S.currentRoll) },
       { name: "UNDO LAST SHOT", open: () => { S.mode = "undo"; } },
+      { name: "REVIEW ROLL",    open: () => openReview(S.currentRoll) },
       { name: "SWITCH ROLL",    open: () => openSwitchRoll() },
       { name: "NEW ROLL",       open: () => openNewRoll() },
       { name: "END ROLL",       open: () => { S.mode = "confirm"; } },
@@ -281,8 +284,10 @@
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
     const WELCOME_MS = 2000;    // how long the welcome screen stays up
     const FORMAT_HOLD_MS = 3000; // FORMAT CARD: OK must be held down this long
-    const DIM_AFTER_MS = 30000;   // screen sleep: dim after 30 seconds without a press
-    const OFF_AFTER_MS = 120000;  // and turn off after 2 minutes
+    // Screen sleep only runs when switched on under Diagnostics. Shorter than
+    // the device (30 seconds and 2 minutes) so it's quick to test.
+    const DIM_AFTER_MS = 5000;
+    const OFF_AFTER_MS = 10000;
     const SHOT_ROWS = 4;        // shots visible at once
 
     // Nickname entry (no commas, so the CSV can't break)
@@ -830,7 +835,7 @@
       if (s === "off") say("The screen is asleep to save power. Press any button to wake it.");
     }
     function updateScreen() {
-      if (hold) lastActivity = performance.now();
+      if (hold || !$("sleepSim")?.checked) lastActivity = performance.now();
       const idle = performance.now() - lastActivity;
       setScreen(idle >= OFF_AFTER_MS ? "off" : idle >= DIM_AFTER_MS ? "dim" : "on");
     }
@@ -906,7 +911,8 @@
     $("dlRolls").addEventListener("click", () => download("rolls.csv", S.rollEvents));
 
     // Give the keyboard back to the device after a click
-    $("sdFail")?.addEventListener("change", (e) => e.target.blur());
+    for (const id of ["sdFail", "sleepSim"])
+      $(id)?.addEventListener("change", (e) => e.target.blur());
 
     // Boot: one roll always open (firmware ensureRoll)
     createRoll(DEFAULT_ISO);
