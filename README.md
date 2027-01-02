@@ -88,10 +88,12 @@ On some screens the two side buttons do something else, such as Edit or Save. Th
 | Past Rolls | Reviews rolls you have ended, newest first |
 | Format Card | Erases everything on the SD card; hold OK for three seconds |
 | Film Snake | A small game, just for fun: eat the film, and it speeds up every 10 |
+| About | Shows roll and shot totals, whether the card is working, and the version |
 
 Good to know:
 
 - A roll holds up to 99 frames, then the main screen shows **FULL**.
+- A card holds up to 99 rolls, including ended ones. After that, copy your files to a computer and format the card.
 - The screen dims after 30 seconds and turns off after two minutes. Press any button to wake it, then Shot to log.
 - If the card is missing at power-on, you get a warning. A card that can't be read can be formatted from that screen with Down.
 

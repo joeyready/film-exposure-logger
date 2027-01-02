@@ -266,7 +266,8 @@
     const apertures = ["f/1","f/1.2","f/1.4","f/1.8","f/2","f/2.8","f/4","f/5.6","f/8","f/11","f/16","f/22","f/32"];
     const isoValues = [50, 100, 200, 400, 800, 1600, 3200];
     const DEFAULT_ISO = 400;
-    const MAX_ROLLS = 48;
+    const VERSION = "0.5";      // shown in ABOUT
+    const MAX_ROLLS = 99;       // open and ended together; roll numbers stop at R99
     const MAX_FRAMES = 99;      // per roll
     // The main menu, top to bottom: same order as menuItems in the firmware.
     // Move a line to move the item; each name carries its own action.
@@ -275,11 +276,12 @@
       { name: "REVIEW ROLL",    open: () => openReview(S.currentRoll) },
       { name: "SWITCH ROLL",    open: () => openSwitchRoll() },
       { name: "NEW ROLL",       open: () => openNewRoll() },
-      { name: "END ROLL",       open: () => { S.mode = "confirm"; } },
+      { name: "END ROLL",       open: () => openEndRoll() },
       { name: "EDIT ROLL NAME", open: () => openEditName() },
       { name: "PAST ROLLS",     open: () => { S.pastCursor = S.pastTop = 0; S.mode = "past"; } },
       { name: "FORMAT CARD",    open: () => { S.formatHeld = 0; S.mode = "format"; } },
       { name: "FILM SNAKE",     open: () => { newSnakeGame(); S.mode = "snake"; } },
+      { name: "ABOUT",          open: () => { S.aboutTop = 0; S.mode = "about"; } },
     ];
     const MENU_PAGE_SIZE = 4;
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
@@ -302,7 +304,7 @@
     const REPEAT_ACCEL_AFTER = 8;
 
     const S = {
-      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed | format | formatting | formatted | past | snake
+      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed | format | formatting | formatted | past | snake | about | rollsfull
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 13,
       apertureIndex: 7,
@@ -312,6 +314,7 @@
       editingNick: false,    // true = editing the current roll, false = naming a new one
       menuIndex: 0,
       pickIndex: 0,
+      aboutTop: 0,           // first visible line in ABOUT
       pickTop: 0,            // first visible roll in SWITCH ROLL
       jokeIndex: 0,
       formatHeld: 0,         // how long OK has been down, for the progress bar
@@ -333,6 +336,7 @@
     // ---------- Roll helpers (mirror firmware) ----------
     const findRoll = (id) => S.rolls.findIndex((r) => r.id === id);
     const rollFull = (r) => r.nextFrame > MAX_FRAMES;
+    const rollListFull = () => S.rolls.length >= MAX_ROLLS;
     const activeCount = () => S.rolls.filter((r) => r.active).length;
     function nthActive(n) {
       for (let i = 0; i < S.rolls.length; i++) {
@@ -348,7 +352,7 @@
     const trimmedNick = () => S.nickBuf.join("").replace(/ +$/, "");
 
     function createRoll(iso, nick = "") {
-      if (S.rolls.length >= MAX_ROLLS) return false;
+      if (rollListFull()) return false;
       let id = "";
       for (let n = 1; n < 100; n++) {
         id = "R" + String(n).padStart(2, "0");
@@ -581,6 +585,27 @@
       }
       return out + controls("BACK", "OK", false);
     }
+    function aboutLines() {
+      return [
+        `Active Rolls: ${activeCount()}`,
+        `Done Rolls: ${S.rolls.length - activeCount()}`,
+        `Total Shots: ${S.rolls.reduce((n, r) => n + r.nextFrame - 1, 0)}`,
+        `Card: ${$("sdFail")?.checked ? "MISSING" : "OK"}`,
+        `Version: ${VERSION}`,
+        "Awesome Cameras",
+      ];
+    }
+    function drawAbout() {
+      const lines = aboutLines(), top = S.aboutTop;
+      return header("ABOUT")
+        + lines.slice(top, top + SHOT_ROWS).map((line, row) => listRow(row, line, false)).join("")
+        + scrollHints(top > 0, top + SHOT_ROWS < lines.length) + controls("BACK", "OK", false);
+    }
+    function handleAbout(a) {
+      if (a === "down") S.aboutTop = SHOT_ROWS; // second page
+      else if (a === "up") S.aboutTop = 0;           // first page
+      else if (a === "b5" || a === "b6") S.mode = "menu";
+    }
     function drawEditShot() {
       const s = reviewShots()[S.shotCursor];
       let out = header("EDIT SHOT");
@@ -604,6 +629,12 @@
         + txt(2, 45, 10, "Insert a card") + txt(2, 58, 10, "OK = TRY AGAIN")
         + sideLabels("SKIP", "OK");
     }
+    // No room for another roll
+    function drawRollsFull() {
+      return banner("99 ROLLS = FULL") + txt(2, 30, 10, "Copy your files")
+        + txt(2, 42, 10, "to a computer,") + txt(2, 54, 10, "then FORMAT CARD")
+        + sideLabels("BACK", "OK");
+    }
     function drawFormat() {
       return banner("ARE YOU SUUUURE?")
         + txt(2, 29, 13, "ERASES EVERYTHING")
@@ -623,7 +654,7 @@
     }
 
     function render() {
-      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard, format: drawFormat, formatting: drawFormatting, formatted: drawFormatted, past: drawPast, snake: drawSnake }[S.mode];
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard, format: drawFormat, formatting: drawFormatting, formatted: drawFormatted, past: drawPast, snake: drawSnake, about: drawAbout, rollsfull: drawRollsFull }[S.mode];
       $("screen").innerHTML = draw();
       $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
       $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
@@ -698,7 +729,12 @@
       S.pickTop = keepVisible(S.pickIndex, 0);
       S.mode = "pick";
     }
+    function openEndRoll() {
+      // Ending the only open roll starts a new one, so there has to be room for it
+      S.mode = rollListFull() && activeCount() === 1 ? "rollsfull" : "confirm";
+    }
     function openNewRoll() {
+      if (rollListFull()) { S.mode = "rollsfull"; return; }
       initNickEntry();
       S.editingNick = false;
       S.mode = "newroll";
@@ -711,8 +747,8 @@
     function handleMenu(a) {
       const n = menuItems.length;
       if (a === "b5") S.mode = "main";
-      else if (a === "down") S.menuIndex = (S.menuIndex + 1) % n;
-      else if (a === "up") S.menuIndex = (S.menuIndex + n - 1) % n;
+      else if (a === "down") S.menuIndex = Math.min(S.menuIndex + 1, n - 1); // stops at the ends
+      else if (a === "up") S.menuIndex = Math.max(S.menuIndex - 1, 0);
       else if (a === "b6") menuItems[S.menuIndex].open();
     }
     function handlePick(a) {
@@ -900,7 +936,7 @@
     }
 
     function action(a) {
-      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard, format: handleFormat, formatting: () => {}, formatted: () => {}, past: handlePast, snake: handleSnake }[S.mode])(a);
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard, format: handleFormat, formatting: () => {}, formatted: () => {}, past: handlePast, snake: handleSnake, about: handleAbout, rollsfull: (a) => { if (a === "b5" || a === "b6") S.mode = "menu"; } }[S.mode])(a);
       render();
     }
 

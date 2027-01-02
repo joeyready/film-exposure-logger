@@ -1,10 +1,10 @@
 global.setInterval=()=>0;global.setTimeout=(f)=>{f();return 0;};const h=require('fs').readFileSync('simulator/index.html','utf8');const src=h.match(/<script>([\s\S]*)<\/script>/)[1];
 const el={};const mk=()=>({addEventListener(){}});
 global.document={getElementById:i=>i==="sdFail"?null:(el[i]??=mk()),querySelectorAll:()=>[],addEventListener(){}};global.window=mk();
-const {S,action}=new Function(src+';{const o=["SWITCH ROLL","NEW ROLL","EDIT ROLL NAME","END ROLL","REVIEW ROLL","PAST ROLLS","UNDO LAST SHOT","FORMAT CARD","FILM SNAKE"];menuItems.sort((a,b)=>o.indexOf(a.name)-o.indexOf(b.name));}return {S,action}')();const A=(...x)=>x.forEach(action);const as=require('assert');
+const {S,action}=new Function(src+';{const o=["SWITCH ROLL","NEW ROLL","EDIT ROLL NAME","END ROLL","REVIEW ROLL","PAST ROLLS","UNDO LAST SHOT","FORMAT CARD"];menuItems.splice(0,99,...o.map(n=>menuItems.find(m=>m.name===n)));}return {S,action}')();const A=(...x)=>x.forEach(action);const as=require('assert');
 const rows=()=>{const h=el.screen.innerHTML,k=h.indexOf('class="inv"');return [...h.matchAll(/>#(\d\d)</g)].map(m=>(k>=0&&m.index>k&&!h.slice(k,m.index).includes('</div></div>')&&h.slice(k,m.index).split('>#').length===1?'>':'')+m[1]).join(' ')};
 const arrows=()=>['▲','▼'].map(c=>el.screen.innerHTML.split(c).length-2).join('');
-const view=()=>A('b5','up','up','up','up','up','b6');
+const view=()=>A('b5','down','down','down','down','b6');
 view();as(el.screen.innerHTML.includes('No shots yet'));A('up','down','b5');as(S.mode==='menu');A('b5');
 A('b6','b6');view();as.equal(rows(),'01 >02');A('down');as.equal(rows(),'01 >02');A('up','up');as.equal(rows(),'>01 02');A('b6');
 for(let i=0;i<7;i++)A('b6');
@@ -14,4 +14,4 @@ const b=[...S.exposures];A('b5');as(el.screen.innerHTML.includes('Shot 05'));A('
 A('b5','up','right','down','b6');as.equal(rows(),'>05 06 07 08');const t=b[5].split(',');t[2]='1/250';t[3]='f/4';b[5]=t.join(',');as.deepEqual(S.exposures,b);
 for(let i=0;i<9;i++)A('up');as.equal(rows(),'>01 02 03 04');as.equal(arrows(),'01');A('down');as.equal(rows(),'01 >02 03 04');
 A('b6');as(S.mode==='main');view();as.equal(rows(),'06 07 08 >09');A('b6');
-A('b5');as(el.screen.innerHTML.includes('1/3'));as.equal(arrows(),'01');console.log('sim ok');
+A('b5');as(el.screen.innerHTML.includes('1/2'));as.equal(arrows(),'01');console.log('sim ok');

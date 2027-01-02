@@ -15,5 +15,6 @@ You need Node.js, Python 3 and a C++ compiler, but not the logger itself.
   - `host3.py`: button debounce, hold-to-format and screen sleep
   - `host4.py`: restoring the last settings
   - `host5.py`: Film Snake
+  - `host6.py`: the 99-roll limit and shot totals
 
 These don't replace testing on the real device.

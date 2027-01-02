@@ -7,6 +7,8 @@
 #include <ff.h>
 #include <vector>
 
+#define VERSION "0.5"   // shown in ABOUT; keep the simulator's the same
+
 // OLED
 #define OLED_SDA 21
 #define OLED_SCL 22
@@ -67,7 +69,7 @@ bool rawStates[6]  = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};   // last pin reading
 unsigned long rawChangedAt[6] = {0, 0, 0, 0, 0, 0};
 
 // Rolls
-#define MAX_ROLLS 48
+#define MAX_ROLLS 99    // open and ended together; roll numbers stop at R99
 #define MAX_FRAMES 99   // per roll
 #define NICK_LEN 12
 struct Roll {
@@ -83,7 +85,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT, MODE_PAST_ROLLS, MODE_SNAKE };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT, MODE_PAST_ROLLS, MODE_SNAKE, MODE_ABOUT, MODE_ROLLS_FULL };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -140,6 +142,7 @@ void openPastRolls();
 void openUndo();
 void openFormatCard();
 void openFilmSnake();
+void openAbout();
 
 // The main menu, top to bottom. Move a line to move the item; each name
 // carries its own action, so nothing else needs to change.
@@ -157,6 +160,7 @@ const MenuItem menuItems[] = {
     {"PAST ROLLS",     openPastRolls},
     {"FORMAT CARD",    openFormatCard},
     {"FILM SNAKE",     openFilmSnake},
+    {"ABOUT",          openAbout},
 };
 const int MENU_COUNT = COUNT(menuItems);
 const int MENU_PAGE_SIZE = 4;
@@ -174,6 +178,8 @@ bool formatHolding = false;
 unsigned long formatHoldStart = 0;
 unsigned long formatHeld = 0;      // how long OK has been down, for the progress bar
 Mode formatReturn = MODE_MENU;     // where BACK goes
+
+int aboutTop = 0;                  // first visible line in ABOUT
 
 bool undoFailed = false;   // shows an error on the undo screen
 
@@ -220,6 +226,8 @@ int addRoll(const char* id, int iso = DEFAULT_ISO, const char* nick = "") {
 
 bool rollFull(int i) { return rolls[i].nextFrame > MAX_FRAMES; }
 
+bool rollListFull() { return rollCount >= MAX_ROLLS; }
+
 int activeCount() {
     int n = 0;
     for (int i = 0; i < rollCount; i++) if (rolls[i].active) n++;
@@ -240,6 +248,12 @@ int nthActive(int n) {
 bool remountCard();
 
 int pastCount() { return rollCount - activeCount(); }
+
+int totalShots() {
+    int n = 0;
+    for (int i = 0; i < rollCount; i++) n += rolls[i].nextFrame - 1;
+    return n;
+}
 
 // index into rolls[] of the nth ended roll, newest first, or -1
 int nthPast(int n) {
@@ -439,7 +453,10 @@ void loadRolls() {
 
 void ensureRoll() {
     if (currentRoll < 0 || !rolls[currentRoll].active) currentRoll = nthActive(0);
-    if (currentRoll < 0) createRoll(isoValues[isoIndex]);
+    if (currentRoll < 0 && !createRoll(isoValues[isoIndex])) {
+        currentRoll = rollCount - 1;    // no room for a new roll: reopen the last one
+        rolls[currentRoll].active = true;
+    }
 }
 
 // Mount the card again after a failure
@@ -921,6 +938,23 @@ void drawPastRolls() {
     drawControls("BACK", "OK", false);
 }
 
+#define ABOUT_LINES 6
+void drawAbout() {
+    char lines[ABOUT_LINES][24];
+    snprintf(lines[0], 24, "Active Rolls: %d", activeCount());
+    snprintf(lines[1], 24, "Done Rolls: %d", pastCount());
+    snprintf(lines[2], 24, "Total Shots: %d", totalShots());
+    snprintf(lines[3], 24, "Card: %s", sdReady ? "OK" : cardFound ? "CAN'T READ" : "MISSING");
+    snprintf(lines[4], 24, "Version: %s", VERSION);
+    snprintf(lines[5], 24, "Awesome Cameras");
+
+    drawHeader("ABOUT");
+    for (int row = 0; row < SHOT_ROWS && aboutTop + row < ABOUT_LINES; row++)
+        drawRow(row, lines[aboutTop + row], false);
+    drawScrollHints(aboutTop > 0, aboutTop + SHOT_ROWS < ABOUT_LINES);
+    drawControls("BACK", "OK", false);
+}
+
 void drawEditShot() {
     drawHeader(editFailed ? "SD ERROR" : "EDIT SHOT");
 
@@ -983,6 +1017,16 @@ void drawFormat() {
     display.drawStr(2, 51, "HOLD OK 3 SEC");
     display.drawFrame(2, 54, 100, 9);
     if (formatHolding) display.drawBox(4, 56, min(formatHeld, (unsigned long)FORMAT_HOLD_MS) * 96 / FORMAT_HOLD_MS, 5);
+    drawSideLabels("BACK", "OK");
+}
+
+// No room for another roll
+void drawRollsFull() {
+    drawBanner("99 ROLLS = FULL");
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(2, 30, "Copy your files");
+    display.drawStr(2, 42, "to a computer,");
+    display.drawStr(2, 54, "then FORMAT CARD");
     drawSideLabels("BACK", "OK");
 }
 
@@ -1176,6 +1220,8 @@ void drawDisplay() {
         case MODE_FORMAT:      drawFormat(); break;
         case MODE_PAST_ROLLS:  drawPastRolls(); break;
         case MODE_SNAKE:       drawSnake(); break;
+        case MODE_ABOUT:       drawAbout(); break;
+        case MODE_ROLLS_FULL:  drawRollsFull(); break;
     }
     display.sendBuffer();
 }
@@ -1241,6 +1287,7 @@ void openSwitchRoll() {
 }
 
 void openNewRoll() {
+    if (rollListFull()) { mode = MODE_ROLLS_FULL; return; }
     initNickEntry();
     editingNick = false;
     mode = MODE_NEW_ROLL;
@@ -1252,7 +1299,10 @@ void openEditName() {
     mode = MODE_NICKNAME;
 }
 
-void openEndRoll() { mode = MODE_CONFIRM_END; }
+void openEndRoll() {
+    // Ending the only open roll starts a new one, so there has to be room for it
+    mode = (rollListFull() && activeCount() == 1) ? MODE_ROLLS_FULL : MODE_CONFIRM_END;
+}
 
 void openReviewRoll() { openReview(currentRoll); }
 
@@ -1268,10 +1318,23 @@ void openUndo() {
 
 void openFormatCard() { openFormat(MODE_MENU); }
 
+void openAbout() {
+    // Check the card now: it may have been taken out or put back
+    if (!(sdReady && SD.exists(LOG_FILE)) && !remountCard()) cardFound = cardAnswers();
+    aboutTop = 0;
+    mode = MODE_ABOUT;
+}
+
+void handleAbout(int i) {
+    if (i == 2) aboutTop = SHOT_ROWS;   // down: second page
+    if (i == 3) aboutTop = 0;           // up: first page
+    if (i == 4 || i == 5) mode = MODE_MENU;
+}
+
 void handleMenu(int i) {
     if (i == 4) mode = MODE_MAIN;                                       // BACK
-    if (i == 2) menuIndex = (menuIndex + 1) % MENU_COUNT;               // down
-    if (i == 3) menuIndex = (menuIndex + MENU_COUNT - 1) % MENU_COUNT;  // up
+    if (i == 2) menuIndex = min(menuIndex + 1, MENU_COUNT - 1);         // down, stops at the end
+    if (i == 3) menuIndex = max(menuIndex - 1, 0);                      // up, stops at the top
     if (i == 5) menuItems[menuIndex].open();                            // OK
 }
 
@@ -1451,6 +1514,8 @@ void handleButton(int i) {
         case MODE_FORMAT:      handleFormat(i); break;
         case MODE_PAST_ROLLS:  handlePastRolls(i); break;
         case MODE_SNAKE:       handleSnake(i); break;
+        case MODE_ABOUT:       handleAbout(i); break;
+        case MODE_ROLLS_FULL:  if (i == 4 || i == 5) mode = MODE_MENU; break;
     }
 }
 

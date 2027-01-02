@@ -11,7 +11,7 @@ echo "Firmware"
 # Each script pulls real code out of main.cpp into a small program for this computer.
 build="$(mktemp -d)"
 cp tests/firmware/host*.py "$build/"
-for n in host host2 host3 host4 host5; do
+for n in host host2 host3 host4 host5 host6; do
   check "$n" bash -c 'python3 "$1/$2.py" "$1" && c++ -std=c++17 -fsanitize=address,undefined -o "$1/$2" "$1/$2.cpp" && "$1/$2"' _ "$build" "$n"
 done
 

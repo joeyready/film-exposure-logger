@@ -8,10 +8,10 @@ Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, co
 const el = {}, mk = () => ({ addEventListener() {} });
 global.document = { getElementById: (i) => i === 'sdFail' ? null : (el[i] ??= mk()), querySelectorAll: () => [], addEventListener() {} };
 global.window = mk();
-const { S, G, action, updateSnake, isRepeatable, snakeStepMs, startHold, stopHold } = new Function(src + ';return {S,G,action,updateSnake,isRepeatable,snakeStepMs,startHold,stopHold}')();
+const { S, G, action, updateSnake, isRepeatable, snakeStepMs, startHold, stopHold, newSnakeGame, render } = new Function(src + ';return {S,G,action,updateSnake,isRepeatable,snakeStepMs,startHold,stopHold,newSnakeGame,render}')();
 const step = () => { now += 260; updateSnake(); };
 const has = (t) => el.screen.innerHTML.includes(t);
-const open = () => { S.mode = 'main'; action('b5'); action('up'); action('b6'); G.film = [0, 0]; };
+const open = () => { newSnakeGame(); S.mode = 'snake'; render(); G.film = [0, 0]; };
 
 // Same numbers as the firmware
 for (const k of ['COLS', 'ROWS', 'START', 'SLOW_MS', 'FASTER_MS', 'FAST_MS', 'BOOST_MS', 'HOLD_MS'])
