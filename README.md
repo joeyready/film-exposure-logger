@@ -57,6 +57,8 @@ The U8g2 display library is installed automatically.
 
 The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **Edit Roll Name** (renames the current roll; blank removes the name), **End Roll**, **Review Roll** (lists the current roll's shots, starting on the latest; Up / Down selects a shot, and Edit corrects its shutter speed or aperture) and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation). It shows four items per page; scroll past the last one to reach the next page.
 
+At power-on a welcome screen shows for two seconds while the SD card is read. If the card is missing or can't be read, a warning follows: OK tries again, Skip carries on, but shots won't save without a card.
+
 A roll holds up to 99 frames. After that the main screen shows **FULL** and Shot does nothing until you switch rolls, start a new one or undo a shot.
 
 If a shot can't be saved, a full-screen warning stays up until you press OK. The frame number does not advance: check the SD card, then press Shot again to log that frame.

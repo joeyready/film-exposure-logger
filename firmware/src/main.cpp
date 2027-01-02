@@ -21,7 +21,10 @@ const char* ROLLS_FILE = "/rolls.csv";
 const char* LOG_TMP    = "/exposures.tmp";   // used while rewriting the log
 const char* LOG_BAK    = "/exposures.bak";
 bool sdReady = false;
+bool cardFound = false;    // a card answers, even if it can't be read
 bool cardLoaded = false;   // rolls have been read from a card since power-on
+
+#define WELCOME_MS 2000   // how long the welcome screen stays up
 
 // Buttons
 #define BUTTON_1 13  // left
@@ -68,7 +71,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -257,6 +260,24 @@ bool initSD() {
     return true;
 }
 
+// SD.begin() only says that it failed. Send the card a reset command (CMD0)
+// to tell an empty slot from a card that can't be read.
+bool cardAnswers() {
+    pinMode(SD_CS, OUTPUT);
+    SPI.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
+    digitalWrite(SD_CS, HIGH);
+    for (int i = 0; i < 20; i++) SPI.transfer(0xFF);
+    digitalWrite(SD_CS, LOW);
+    const uint8_t cmd0[] = {0x40, 0, 0, 0, 0, 0x95};
+    for (uint8_t b : cmd0) SPI.transfer(b);
+    uint8_t reply = 0xFF;
+    for (int i = 0; i < 10 && (reply & 0x80); i++) reply = SPI.transfer(0xFF);
+    digitalWrite(SD_CS, HIGH);
+    SPI.transfer(0xFF);
+    SPI.endTransaction();
+    return reply == 0x01;
+}
+
 int indexOfValue(const char* const* list, int count, const char* value) {
     for (int i = 0; i < count; i++) if (strcmp(list[i], value) == 0) return i;
     return -1;
@@ -275,6 +296,13 @@ void readLastSettings(const String& row) {
     if (c1 < 0 || c2 < 0 || c3 < 0 || c4 < 0) return;
     lastLoggedShutter  = indexOfValue(shutters, COUNT(shutters), row.substring(c2 + 1, c3).c_str());
     lastLoggedAperture = indexOfValue(apertures, COUNT(apertures), row.substring(c3 + 1, c4).c_str());
+}
+
+// Dial in the last logged shot. Not part of loadRolls(), which can also run while
+// a shot is being saved and must not change what's dialed in.
+void useLastSettings() {
+    if (lastLoggedShutter >= 0)  shutterIndex  = lastLoggedShutter;
+    if (lastLoggedAperture >= 0) apertureIndex = lastLoggedAperture;
 }
 
 // Rebuild roll list and frame counters from the card
@@ -581,6 +609,18 @@ void drawVertical(const char* word, int x, int y) {
     }
 }
 
+// Right column: full-height divider, separator, and labels for buttons 5 and 6
+void drawSideLabels(const char* top, const char* bottom) {
+    display.drawVLine(106, 0, 64);
+    display.drawHLine(106, 32, 22);
+    display.setFont(u8g2_font_5x7_tf);
+    drawVertical(top, 114, 9);
+
+    // Two-letter labels (OK) sit one letter lower than four-letter ones (SHOT)
+    int bottomY = (strlen(bottom) == 2) ? 48 : 41;
+    drawVertical(bottom, 114, bottomY);
+}
+
 // top/bottom = labels for buttons 5 and 6
 // allArrows = true on the main screen (4 arrows), false in menus (up/down only)
 void drawControls(const char* top, const char* bottom, bool allArrows) {
@@ -590,16 +630,7 @@ void drawControls(const char* top, const char* bottom, bool allArrows) {
     }
     drawArrow('D', 65);
     drawArrow('U', 91);
-
-    // Right column: full-height divider, separator, labels
-    display.drawVLine(106, 0, 64);
-    display.drawHLine(106, 32, 22);
-    display.setFont(u8g2_font_5x7_tf);
-    drawVertical(top, 114, 9);
-
-    // Two-letter labels (OK) sit one letter lower than four-letter ones (SHOT)
-    int bottomY = (strlen(bottom) == 2) ? 48 : 41;
-    drawVertical(bottom, 114, bottomY);
+    drawSideLabels(top, bottom);
 }
 
 void drawMain() {
@@ -793,16 +824,44 @@ void drawEditShot() {
     drawControls("BACK", "SAVE", true);
 }
 
+// Shown once at power-on
+void drawWelcome() {
+    display.clearBuffer();
+    for (int x = 6; x < 122; x += 10) {      // film perforations
+        display.drawBox(x, 3, 6, 5);
+        display.drawBox(x, 56, 6, 5);
+    }
+    display.setFont(u8g2_font_6x13B_tf);
+    display.drawStr(4, 30, "Film Exposure Logger");
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(7, 46, "By: Awesome Cameras");
+    display.sendBuffer();
+}
+
+// Bold black-on-white banner for warnings (17 characters max)
+void drawBanner(const char* text) {
+    display.setFont(u8g2_font_6x13B_tf);
+    display.setFontMode(1);
+    display.drawBox(0, 0, 106, 17);
+    display.setDrawColor(0);
+    display.drawStr(2, 13, text);
+    display.setDrawColor(1);
+    display.setFontMode(0);
+}
+
+void drawNoCard() {
+    drawBanner(cardFound ? "CAN'T READ CARD" : "NO SD CARD");
+    display.drawStr(2, 31, "SHOTS WON'T SAVE");
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(2, 45, cardFound ? "Check it's FAT32" : "Insert a card");
+    display.drawStr(2, 58, "OK = TRY AGAIN");
+    drawSideLabels("SKIP", "OK");
+}
+
 void drawSaveFailed() {
     char line[24];
     snprintf(line, sizeof(line), "SHOT %02d NOT SAVED", rolls[currentRoll].nextFrame);
-    display.setFont(u8g2_font_6x13B_tf);
-    display.setFontMode(1);
-    display.drawBox(0, 0, 106, 17);      // black on white banner
-    display.setDrawColor(0);
-    display.drawStr(2, 13, line);
-    display.setDrawColor(1);
-    display.setFontMode(0);
+    drawBanner(line);
     display.drawStr(2, 35, "CHECK SD CARD!");
 
     display.setFont(u8g2_font_6x10_tf);
@@ -827,6 +886,7 @@ void drawDisplay() {
         case MODE_VIEW_SHOTS:  drawViewShots(); break;
         case MODE_EDIT_SHOT:   drawEditShot(); break;
         case MODE_SAVE_FAILED: drawSaveFailed(); break;
+        case MODE_NO_CARD:     drawNoCard(); break;
     }
     display.sendBuffer();
 }
@@ -991,6 +1051,19 @@ void handleEditShot(int i) {
     }
 }
 
+// Power-on warning when the card is missing or can't be read
+void handleNoCard(int i) {
+    if (i == 4) mode = MODE_MAIN;       // SKIP: carry on without a card
+    if (i == 5) {                       // OK: try again
+        if (remountCard()) {
+            useLastSettings();
+            mode = MODE_MAIN;
+        } else {
+            cardFound = cardAnswers();
+        }
+    }
+}
+
 void handleSaveFailed(int i) {
     if (i == 5) mode = MODE_MAIN;       // OK: same frame, nothing was logged
 }
@@ -1007,6 +1080,7 @@ void handleButton(int i) {
         case MODE_VIEW_SHOTS:  handleViewShots(i); break;
         case MODE_EDIT_SHOT:   handleEditShot(i); break;
         case MODE_SAVE_FAILED: handleSaveFailed(i); break;
+        case MODE_NO_CARD:     handleNoCard(i); break;
     }
 }
 
@@ -1038,16 +1112,20 @@ void setup() {
 
     display.setBusClock(400000);
 
+    drawWelcome();
+    unsigned long welcomeAt = millis();
+
     sdReady = initSD();
-    Serial.println(sdReady ? "SD OK" : "SD FAILED");
+    cardFound = sdReady || cardAnswers();
+    Serial.println(sdReady ? "SD OK" : cardFound ? "SD CARD UNREADABLE" : "NO SD CARD");
     if (sdReady) loadRolls();
     ensureRoll();
 
-    // Start on the last shot's settings. Only at power-on: loadRolls() can also run
-    // while a shot is being saved, and must not change what's dialed in.
-    if (lastLoggedShutter >= 0)  shutterIndex  = lastLoggedShutter;
-    if (lastLoggedAperture >= 0) apertureIndex = lastLoggedAperture;
+    useLastSettings();
+    if (!sdReady) mode = MODE_NO_CARD;
 
+    // The card was read behind the welcome screen; wait out what's left of its time
+    while (millis() - welcomeAt < WELCOME_MS) delay(10);
     drawDisplay();
     Serial.println("FILM EXPOSURE LOGGER READY");
 }

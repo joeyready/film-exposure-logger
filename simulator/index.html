@@ -230,7 +230,8 @@
     </p>
 
     <div class="logs">
-      <!-- Uncomment to test the "Shot not saved" warning:
+      <!-- Uncomment to test the "Shot not saved" warning.
+           Add "checked" to the input to also see the no-card warning at start-up:
       <label class="sd-fail"><input type="checkbox" id="sdFail"> Simulate SD card failure when logging a shot</label>
       -->
       <div class="log">
@@ -265,6 +266,7 @@
     const menuItems = ["SWITCH ROLL", "NEW ROLL", "EDIT ROLL NAME", "END ROLL", "REVIEW ROLL", "UNDO LAST SHOT"];
     const MENU_PAGE_SIZE = 4;
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
+    const WELCOME_MS = 2000;    // how long the welcome screen stays up
     const SHOT_ROWS = 4;        // shots visible at once
 
     // Nickname entry (no commas, so the CSV can't break)
@@ -278,7 +280,7 @@
     const REPEAT_ACCEL_AFTER = 8;
 
     const S = {
-      mode: "main",          // main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed
+      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 12,
       apertureIndex: 7,
@@ -419,14 +421,13 @@
       for (let i = 0; i < word.length; i++) out += txt(x, y + i * 7, 7, word[i], true);
       return out;
     }
+    const sideLabels = (top, bottom) =>
+      vline(106, 0, 64) + hline(106, 32, 22)
+      + vertical(top, 117, 9) + vertical(bottom, 117, bottom.length === 2 ? 48 : 41);
     function controls(top, bottom, allArrows) {
       let out = "";
       if (allArrows) out += arrow("L", 13) + arrow("R", 39);
-      out += arrow("D", 65) + arrow("U", 91);
-      out += vline(106, 0, 64) + hline(106, 32, 22);
-      out += vertical(top, 117, 9);
-      out += vertical(bottom, 117, bottom.length === 2 ? 48 : 41);
-      return out;
+      return out + arrow("D", 65) + arrow("U", 91) + sideLabels(top, bottom);
     }
 
     function drawMain() {
@@ -539,17 +540,29 @@
       return out + controls("BACK", "SAVE", true);
     }
 
+    function drawWelcome() {
+      let out = "";
+      for (let x = 6; x < 122; x += 10) out += box(x, 3, 6, 5) + box(x, 56, 6, 5); // film perforations
+      return out + txt(4, 30, 13, "Film Exposure Logger") + txt(7, 46, 10, "By: Awesome Cameras");
+    }
+    // Bold black-on-white banner for warnings
+    const banner = (text) => box(0, 0, 106, 17) + `<div class="inv">${txt(2, 13, 13, text)}</div>`;
+    function drawNoCard() {
+      return banner("NO SD CARD")
+        + txt(2, 31, 13, "SHOTS WON'T SAVE")
+        + txt(2, 45, 10, "Insert a card") + txt(2, 58, 10, "OK = TRY AGAIN")
+        + sideLabels("SKIP", "OK");
+    }
     function drawSaveFailed() {
       const n = String(S.rolls[S.currentRoll].nextFrame).padStart(2, "0");
-      return box(0, 0, 106, 17)                       // black on white banner
-        + `<div class="inv">${txt(2, 13, 13, `SHOT ${n} NOT SAVED`)}</div>`
+      return banner(`SHOT ${n} NOT SAVED`)
         + txt(2, 35, 13, "CHECK SD CARD!")
         + txt(2, 54, 10, saveFailedJokes[S.jokeIndex])
         + vline(106, 0, 64) + vertical("OK", 117, 48); // OK is the only active button
     }
 
     function render() {
-      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed }[S.mode];
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard }[S.mode];
       $("screen").innerHTML = draw();
       $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
       $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
@@ -577,6 +590,11 @@
       S.exposures.push(`${r.id},${r.nextFrame},${shutters[S.shutterIndex]},${apertures[S.apertureIndex]},${r.iso},${Math.round(performance.now() - boot)}`);
       say(`FRAME LOGGED — ${r.id} frame ${r.nextFrame}, ${shutters[S.shutterIndex]}, ${apertures[S.apertureIndex]}, ISO ${r.iso}.`);
       r.nextFrame++;
+    }
+    // Power-on warning when there's no card
+    function handleNoCard(a) {
+      if (a === "b5") S.mode = "main";                                 // SKIP: carry on without a card
+      else if (a === "b6" && !$("sdFail")?.checked) S.mode = "main";   // OK: try again
     }
     function handleSaveFailed(a) {
       if (a === "b6") S.mode = "main"; // OK: same frame, nothing was logged
@@ -704,7 +722,7 @@
     }
 
     function action(a) {
-      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed }[S.mode])(a);
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard }[S.mode])(a);
       render();
     }
 
@@ -770,6 +788,10 @@
     // Boot: one roll always open (firmware ensureRoll)
     createRoll(DEFAULT_ISO);
     render();
+    setTimeout(() => {
+      S.mode = $("sdFail")?.checked ? "nocard" : "main";
+      render();
+    }, WELCOME_MS);
   </script>
 </body>
 </html>
