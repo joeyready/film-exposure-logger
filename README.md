@@ -1,16 +1,37 @@
 # Film Exposure Logger
 
-A handheld ESP32 device for recording the settings of each film frame you shoot. Dial in shutter speed and aperture, press SHOT, and the frame is saved to an SD card as CSV.
+**A pocket device that remembers the settings of every film photo you take.**
 
-The repo also includes a browser-based simulator of the interface.
+Digital cameras save the shutter speed and aperture with each picture. Film cameras don't, so unless you write them down, they're gone by the time your scans come back. Set the exposure, press one button, and this logger saves it to an SD card.
 
-## Features
+![Logging a shot, then correcting it in Review Roll](docs/demo.gif)
 
-- Logs roll, frame number, shutter, aperture, ISO and device uptime
-- Tracks multiple rolls, each with its own ISO and frame counter
-- Optional roll nicknames (up to 12 characters)
-- Restores rolls, frame counts and the last shot's shutter and aperture from the SD card at startup
-- Hold UP or DOWN to scroll values, with acceleration
+*Recorded in the browser simulator, which mirrors the device's screens and buttons.*
+
+<!-- Add once you have them:
+![The logger next to a film camera](docs/logger.jpg)
+**[Try the simulator in your browser](https://YOUR-SIMULATOR-ADDRESS)**
+-->
+
+**Status:** working breadboard prototype, moving to a soldered board next. The newest features (SD card recovery and formatting, screen sleep) have been tested in simulation but not yet on the hardware.
+
+## What it does
+
+- **Logs a shot with one press:** roll, frame, shutter speed, aperture and ISO
+- **Handles several rolls at once,** each with its own name, ISO and frame count
+- **Lets you fix mistakes:** undo the last shot, or review a roll and correct any frame
+- **Picks up where you left off,** restoring your rolls and last settings at power-on
+- **Keeps your data in plain CSV files** that open in any spreadsheet
+
+## Design decisions
+
+**Never lose a shot silently.** After saving, the firmware reads the row back from the card. If it isn't there, a full-screen warning appears and the frame number doesn't advance. Put the card back, press Shot again, and it reconnects without a restart.
+
+**Survive losing power.** Undoing or editing a shot means rewriting the log. The new version is written to a separate file and its size checked before it replaces the original, which is kept until the swap is done. If power is lost midway, the original is restored at the next start.
+
+**One press, one frame.** Buttons are debounced, Shot never repeats when held, and the press that wakes a sleeping screen does nothing else. Formatting the card means holding OK for three seconds.
+
+**Try it before soldering it.** The [simulator](simulator/README.md) runs the same screens and menus in a browser, so changes can be tried without the hardware.
 
 ## Hardware
 
@@ -18,8 +39,6 @@ The repo also includes a browser-based simulator of the interface.
 - 128×64 SSD1309 OLED (I2C, address `0x3C`)
 - SD card module (SPI) and a FAT32-formatted card
 - Six momentary push buttons
-
-### Wiring
 
 | Part | Signal | GPIO |
 |---|---|---|
@@ -34,7 +53,7 @@ The repo also includes a browser-based simulator of the interface.
 
 Buttons use the internal pull-ups, so wire each one between its GPIO and ground.
 
-## Build and flash
+## Build it
 
 Install [PlatformIO](https://platformio.org/), then run:
 
@@ -46,42 +65,48 @@ pio device monitor
 
 The U8g2 display library is installed automatically.
 
-## Using the logger
+To try the simulator, open `simulator/index.html` in a browser. There is nothing to install.
+
+## Using it
 
 | Button | Main screen | Menus |
 |---|---|---|
-| Left / Right | Switch between shutter and aperture | Move the cursor (roll name only) |
-| Up / Down | Change the value | Move through options |
+| Left / Right | Switch between shutter and aperture | Move the cursor, or switch setting when editing a shot |
+| Up / Down | Change the value (hold to go faster) | Move through the list |
 | Menu / Back | Open the menu | Go back |
 | Shot / OK | Log the frame | Confirm |
 
-The menu offers **Switch Roll**, **New Roll** (set ISO, then an optional name), **Edit Roll Name** (renames the current roll; blank removes the name), **End Roll**, **Review Roll** (lists the current roll's shots, starting on the latest; Up / Down selects a shot, and Edit corrects its shutter speed or aperture), **Past Rolls** (the same for rolls you have ended, newest first) and **Undo Last Shot** (deletes the most recent frame on the current roll, after a confirmation). **Format Card** comes last: it erases everything on the SD card, so OK has to be held for three seconds. The menu shows four items per page; scroll past the last one to reach the next page.
+On some screens the two side buttons do something else, such as Edit or Save. The label on the screen always shows what they do.
 
-To reorder the menu, move lines in `menuItems` in `firmware/src/main.cpp`, and in `simulator/index.html` to match.
+| Menu item | What it does |
+|---|---|
+| Undo Last Shot | Deletes the latest frame on the current roll, after a confirmation |
+| Review Roll | Lists the current roll's shots, starting on the latest; Edit corrects one |
+| Switch Roll | Changes to another open roll |
+| New Roll | Starts a roll: set the ISO, then an optional name (up to 12 characters) |
+| End Roll | Closes the current roll |
+| Edit Roll Name | Renames the current roll; a blank name removes it |
+| Past Rolls | Reviews rolls you have ended, newest first |
+| Format Card | Erases everything on the SD card; hold OK for three seconds |
 
-At power-on a welcome screen shows for two seconds while the SD card is read. If the card is missing or can't be read, a warning follows: OK tries again, Skip carries on, but shots won't save without a card. A card that is inserted but can't be read (for example because it isn't FAT32) can be formatted from that screen with Down.
+Good to know:
 
-The screen dims after 30 seconds without a button press and turns off after two minutes. Any button wakes it, and that press does nothing else, so press Shot again to log a frame.
-
-A roll holds up to 99 frames. After that the main screen shows **FULL** and Shot does nothing until you switch rolls, start a new one or undo a shot.
-
-If a shot can't be saved, a full-screen warning stays up until you press OK. The frame number does not advance: check the SD card, then press Shot again to log that frame.
+- A roll holds up to 99 frames, then the main screen shows **FULL**.
+- The screen dims after 30 seconds and turns off after two minutes. Press any button to wake it, then Shot to log.
+- If the card is missing at power-on, you get a warning. A card that can't be read can be formatted from that screen with Down.
 
 ## Data files
 
-`exposures.csv` has one row per logged frame:
+`exposures.csv` has one row per frame:
 
 ```
 roll,frame,shutter,aperture,iso,uptime_ms
+R01,1,1/125,f/5.6,400,48210
 ```
 
-`rolls.csv` records when rolls start, are renamed and end. Columns are roll, event, ISO and nickname; the last two are only written where they apply.
+`uptime_ms` is the time since the device was switched on, not the time of day. A clock module is planned.
 
-`uptime_ms` is the time since the device powered on, not the date or time of day.
-
-## Simulator
-
-Open `simulator/index.html` in a browser. It needs no build step, keeps data in memory only and does not connect to the device. See [`simulator/README.md`](simulator/README.md) for keyboard controls and deployment.
+`rolls.csv` records when rolls are started, renamed and ended. Its columns are roll, event, ISO and nickname; the last two are only filled in where they apply.
 
 ## Project structure
 
@@ -91,7 +116,10 @@ firmware/
   test/             Standalone button and SD card test sketches
   platformio.ini    Build configuration
 simulator/
-  index.html        Browser prototype
+  index.html        Browser simulator
+docs/
+  demo.gif          Demo shown above
 ```
 
-To run a test sketch, temporarily replace the contents of `src/main.cpp` with it and upload.
+- **To run a test sketch,** temporarily replace the contents of `src/main.cpp` with it and upload.
+- **To reorder the menu,** move lines in `menuItems` in `firmware/src/main.cpp`, and in `simulator/index.html` to match.
