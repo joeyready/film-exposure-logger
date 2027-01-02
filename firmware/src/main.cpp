@@ -257,6 +257,26 @@ bool initSD() {
     return true;
 }
 
+int indexOfValue(const char* const* list, int count, const char* value) {
+    for (int i = 0; i < count; i++) if (strcmp(list[i], value) == 0) return i;
+    return -1;
+}
+
+// Settings of the last shot in the log, or -1 if unknown
+int lastLoggedShutter = -1;
+int lastLoggedAperture = -1;
+
+// row = roll,frame,shutter,aperture,iso,uptime_ms
+void readLastSettings(const String& row) {
+    int c1 = row.indexOf(',');
+    int c2 = row.indexOf(',', c1 + 1);
+    int c3 = row.indexOf(',', c2 + 1);
+    int c4 = row.indexOf(',', c3 + 1);
+    if (c1 < 0 || c2 < 0 || c3 < 0 || c4 < 0) return;
+    lastLoggedShutter  = indexOfValue(shutters, COUNT(shutters), row.substring(c2 + 1, c3).c_str());
+    lastLoggedAperture = indexOfValue(apertures, COUNT(apertures), row.substring(c3 + 1, c4).c_str());
+}
+
 // Rebuild roll list and frame counters from the card
 void loadRolls() {
     char lastId[8] = "";
@@ -301,6 +321,7 @@ void loadRolls() {
 
     f = SD.open(LOG_FILE, FILE_READ);
     if (f) {
+        String lastRow;
         while (f.available()) {
             String line = f.readStringUntil('\n');
             line.trim();
@@ -316,8 +337,10 @@ void loadRolls() {
             if (frame >= rolls[idx].nextFrame) rolls[idx].nextFrame = frame + 1;
             strncpy(lastId, id.c_str(), 7);
             lastId[7] = '\0';
+            lastRow = line;
         }
         f.close();
+        readLastSettings(lastRow);
     }
 
     cardLoaded = true;
@@ -512,11 +535,6 @@ void loadShots() {
     shotsFailed = f.position() != f.size();
     f.close();
     if (shotsFailed) shots.clear();
-}
-
-int indexOfValue(const char* const* list, int count, const char* value) {
-    for (int i = 0; i < count; i++) if (strcmp(list[i], value) == 0) return i;
-    return -1;
 }
 
 ShotRow& selectedShot() { return shots[shotCursor]; }
@@ -1024,6 +1042,11 @@ void setup() {
     Serial.println(sdReady ? "SD OK" : "SD FAILED");
     if (sdReady) loadRolls();
     ensureRoll();
+
+    // Start on the last shot's settings. Only at power-on: loadRolls() can also run
+    // while a shot is being saved, and must not change what's dialed in.
+    if (lastLoggedShutter >= 0)  shutterIndex  = lastLoggedShutter;
+    if (lastLoggedAperture >= 0) apertureIndex = lastLoggedAperture;
 
     drawDisplay();
     Serial.println("FILM EXPOSURE LOGGER READY");

@@ -9,7 +9,7 @@ The repo also includes a browser-based simulator of the interface.
 - Logs roll, frame number, shutter, aperture, ISO and device uptime
 - Tracks multiple rolls, each with its own ISO and frame counter
 - Optional roll nicknames (up to 12 characters)
-- Restores rolls and frame counts from the SD card at startup
+- Restores rolls, frame counts and the last shot's shutter and aperture from the SD card at startup
 - Hold UP or DOWN to scroll values, with acceleration
 
 ## Hardware
