@@ -44,7 +44,12 @@ int shutterIndex = 12;   // 1/125
 int apertureIndex = 7;   // f/5.6
 int isoIndex = 3;        // ISO choice in the NEW ROLL screen (400)
 
-bool lastStates[6] = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};
+// Debounce: a button only changes state after its pin has been steady this long
+#define DEBOUNCE_MS 30
+
+bool lastStates[6] = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};   // debounced
+bool rawStates[6]  = {HIGH, HIGH, HIGH, HIGH, HIGH, HIGH};   // last pin reading
+unsigned long rawChangedAt[6] = {0, 0, 0, 0, 0, 0};
 
 // Rolls
 #define MAX_ROLLS 48
@@ -988,6 +993,15 @@ void handleButton(int i) {
 }
 
 
+// Debounced state of button i, given its latest pin reading
+bool debounce(int i, bool raw, unsigned long now) {
+    if (raw != rawStates[i]) {
+        rawStates[i] = raw;
+        rawChangedAt[i] = now;
+    }
+    return (now - rawChangedAt[i] >= DEBOUNCE_MS) ? raw : lastStates[i];
+}
+
 // ---------- Arduino ----------
 
 void setup() {
@@ -1017,10 +1031,10 @@ void setup() {
 
 void loop() {
     int pins[] = {BUTTON_1, BUTTON_2, BUTTON_3, BUTTON_4, BUTTON_5, BUTTON_6};
-    unsigned long now = millis();
 
     for (int i = 0; i < 6; i++) {
-        bool currentState = digitalRead(pins[i]);
+        unsigned long now = millis();   // read per button: handling one can take a while
+        bool currentState = debounce(i, digitalRead(pins[i]), now);
 
         if (currentState == LOW && lastStates[i] == HIGH) {
             // New press
@@ -1041,5 +1055,5 @@ void loop() {
         lastStates[i] = currentState;
     }
 
-    delay(20);
+    delay(5);
 }
