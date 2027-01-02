@@ -1020,6 +1020,8 @@ void drawSaveFailed() {
 #define SNAKE_SLOW_MS 260   // time per step at the start
 #define SNAKE_FASTER_MS 30  // every 10 films take this much off
 #define SNAKE_FAST_MS 80    // top speed
+#define SNAKE_BOOST_MS 60   // while holding the arrow it is already moving in
+#define SNAKE_HOLD_MS 200   // hold this long to boost, so a tap only turns
 
 enum SnakeState { SNAKE_READY, SNAKE_PLAYING, SNAKE_PAUSED, SNAKE_LOST, SNAKE_WON };
 SnakeState snakeState = SNAKE_READY;
@@ -1031,6 +1033,7 @@ int snakeDir = 1;           // same numbers as the buttons: 0 left, 1 right, 2 d
 int snakeTurns[2];          // turns waiting for the next steps, so quick presses aren't lost
 int snakeTurnCount = 0;
 unsigned long snakeMovedAt = 0;
+unsigned long snakePressedAt = 0;   // when an arrow was last pressed
 
 void drawDisplay();
 
@@ -1097,6 +1100,7 @@ void handleSnake(int i) {
         if (snakeState == SNAKE_PLAYING) { snakeState = SNAKE_PAUSED; return; }
         if (over) newSnakeGame();
     } else {                                                // arrows steer, and also start
+        snakePressedAt = millis();
         if (over) return;
         int last = snakeTurnCount > 0 ? snakeTurns[snakeTurnCount - 1] : snakeDir;
         bool turn = i / 2 != last / 2;                      // not straight on or backwards
@@ -1111,7 +1115,8 @@ void handleSnake(int i) {
 // Called from every loop(): move the snake when its next step is due
 void updateSnake(unsigned long now) {
     if (mode != MODE_SNAKE || snakeState != SNAKE_PLAYING) return;
-    if (now - snakeMovedAt < (unsigned long)snakeStepMs()) return;
+    bool boost = lastStates[snakeDir] == LOW && now - snakePressedAt >= SNAKE_HOLD_MS;
+    if (now - snakeMovedAt < (unsigned long)(boost ? SNAKE_BOOST_MS : snakeStepMs())) return;
     snakeMovedAt = now;
     stepSnake();
     drawDisplay();

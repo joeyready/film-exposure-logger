@@ -9,6 +9,9 @@ open(sys.argv[1]+'/host5.cpp','w').write(r'''
 #include <cassert>
 #include <algorithm>
 using std::max;
+#define HIGH true
+#define LOW false
+bool lastStates[6]={HIGH,HIGH,HIGH,HIGH,HIGH,HIGH};
 enum Mode{MODE_MENU,MODE_SNAKE};Mode mode=MODE_MENU;
 unsigned long T=0;unsigned long millis(){return T;}long random(long n){return rand()%n;}
 int u8g2_font_6x13B_tf,u8g2_font_6x10_tf;
@@ -35,6 +38,9 @@ int main(){
  handleSnake(2);handleSnake(0);step();step();handleSnake(3);step();assert(snakeState==SNAKE_PLAYING);   // where the tail just was
  open();handleSnake(5);snakeFilm={9,4};step();snakeFilm={10,4};step();snakeFilm={0,0};
  handleSnake(2);handleSnake(0);step();step();handleSnake(3);step();assert(snakeState==SNAKE_LOST);      // its own body
+ auto moved=[&](int ms){int x=snake[0].x;for(int i=0;i<ms;i+=10){T+=10;updateSnake(T);}return snake[0].x-x;};
+ open();handleSnake(5);assert(moved(520)==2);lastStates[1]=LOW;handleSnake(1);assert(moved(190)==0);assert(moved(400)>=6);lastStates[1]=HIGH;assert(moved(520)<=2);  // hold to boost
+ open();handleSnake(5);lastStates[0]=LOW;handleSnake(0);assert(moved(780)==3);lastStates[0]=HIGH;      // not with another arrow
  for(int g=0;g<20;g++){openFilmSnake();handleSnake(5);
   for(int i=0;i<99999&&snakeState==SNAKE_PLAYING;i++){int d=next(snake[0]);if(d!=snakeDir)handleSnake(d);int n=snakeScore()/10;assert(snakeStepMs()==(n<6?260-30*n:80));step();}
   assert(snakeState==SNAKE_WON&&snakeScore()==231);}

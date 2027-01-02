@@ -8,13 +8,13 @@ Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, co
 const el = {}, mk = () => ({ addEventListener() {} });
 global.document = { getElementById: (i) => i === 'sdFail' ? null : (el[i] ??= mk()), querySelectorAll: () => [], addEventListener() {} };
 global.window = mk();
-const { S, G, action, updateSnake, isRepeatable, snakeStepMs } = new Function(src + ';return {S,G,action,updateSnake,isRepeatable,snakeStepMs}')();
+const { S, G, action, updateSnake, isRepeatable, snakeStepMs, startHold, stopHold } = new Function(src + ';return {S,G,action,updateSnake,isRepeatable,snakeStepMs,startHold,stopHold}')();
 const step = () => { now += 260; updateSnake(); };
 const has = (t) => el.screen.innerHTML.includes(t);
 const open = () => { S.mode = 'main'; action('b5'); action('up'); action('b6'); G.film = [0, 0]; };
 
 // Same numbers as the firmware
-for (const k of ['COLS', 'ROWS', 'START', 'SLOW_MS', 'FASTER_MS', 'FAST_MS'])
+for (const k of ['COLS', 'ROWS', 'START', 'SLOW_MS', 'FASTER_MS', 'FAST_MS', 'BOOST_MS', 'HOLD_MS'])
   as.equal(h.match(new RegExp(`SNAKE_${k} = (\\d+)`))[1], fw.match(new RegExp(`#define SNAKE_${k}\\s+(\\d+)`))[1], k);
 
 open(); as(S.mode === 'snake' && has('EAT THE FILM') && !isRepeatable('up'));
@@ -31,6 +31,14 @@ open(); G.film = [9, 4]; action('b6'); step(); as(G.body.length === 4 && has('> 
 action('down'); action('left'); step(); step(); action('up'); step(); as.equal(G.state, 'playing'); // into the cell the tail just left
 open(); for (let x = 9; x < 11; x++) { G.film = [x, 4]; action(x === 9 ? 'b6' : 'right'); step(); } G.film = [0, 0];
 action('down'); action('left'); step(); step(); action('up'); step(); as.equal(G.state, 'lost');     // into its own body
+
+// Holding the arrow it's moving in boosts; a tap, another arrow or letting go doesn't
+const moved = (ms) => { const x = G.body[0][0]; for (let i = 0; i < ms; i += 10) { now += 10; updateSnake(); } return G.body[0][0] - x; };
+open(); action('b6'); as.equal(moved(520), 2);
+startHold('right', 'k'); as.equal(moved(190), 0); as(moved(400) >= 6); stopHold(); as(moved(520) <= 2);
+open(); action('b6'); startHold('left', 'k'); as.equal(moved(780), 3); stopHold();
+open(); action('b6'); startHold('up', 'k'); now += 260; updateSnake(); as.deepEqual(G.body[0], [8, 3]);
+now += 60; updateSnake(); as.deepEqual(G.body[0], [8, 2]); stopHold();   // turned, then boosts in the new direction
 
 // Follow a path through every cell until the board is full, checking the speed on the way
 const speed = {};

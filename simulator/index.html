@@ -823,6 +823,8 @@
     const SNAKE_SLOW_MS = 260;  // time per step at the start
     const SNAKE_FASTER_MS = 30; // every 10 films take this much off
     const SNAKE_FAST_MS = 80;   // top speed
+    const SNAKE_BOOST_MS = 60;  // while holding the arrow it is already moving in
+    const SNAKE_HOLD_MS = 200;  // hold this long to boost, so a tap only turns
     const SNAKE_MOVES = { left: [-1, 0], right: [1, 0], down: [0, 1], up: [0, -1] };
     const G = { state: "ready", body: [], film: [0, 0], dir: "right", turns: [], movedAt: 0 }; // ready | playing | paused | lost | won
     const snakeScore = () => G.body.length - SNAKE_START;
@@ -838,7 +840,7 @@
       G.turns = [];
       placeFilm();
       G.state = "ready";
-      say("FILM SNAKE — eat the film; it speeds up every 10. Arrows steer, SHOT plays or pauses, MENU quits.");
+      say("FILM SNAKE — eat the film; it speeds up every 10. Arrows steer (hold to go faster), SHOT plays or pauses, MENU quits.");
     }
     function stepSnake() {
       if (G.turns.length) G.dir = G.turns.shift();
@@ -870,7 +872,8 @@
     function updateSnake() {
       if (S.mode !== "snake" || G.state !== "playing") return;
       const now = performance.now();
-      if (now - G.movedAt < snakeStepMs()) return;
+      const boost = hold?.arrow === G.dir && now - hold.at >= SNAKE_HOLD_MS;
+      if (now - G.movedAt < (boost ? SNAKE_BOOST_MS : snakeStepMs())) return;
       G.movedAt = now;
       stepSnake();
       render();
@@ -949,6 +952,7 @@
         fill();
         return;
       }
+      if (S.mode === "snake" && a in SNAKE_MOVES) hold = { key, arrow: a, at: performance.now(), timer: null }; // boost
       if (!isRepeatable(a)) return;
       const tick = () => {
         if (hold !== h || !isRepeatable(a)) return stopHold();
