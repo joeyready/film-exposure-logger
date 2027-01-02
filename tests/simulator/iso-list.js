@@ -1,5 +1,5 @@
 global.setInterval=()=>0;global.setTimeout=(f)=>{f();return 0;};const h=require('fs').readFileSync('simulator/index.html','utf8');const src=h.match(/<script>([\s\S]*)<\/script>/)[1];
 const el={};const mk=()=>({addEventListener(){}});
 global.document={getElementById:i=>i==='sdFail'?null:(el[i]??=mk()),querySelectorAll:()=>[],addEventListener(){}};global.window=mk();
-const {S,action}=new Function(src+';{const o=["SWITCH ROLL","NEW ROLL","EDIT ROLL NAME","END ROLL","REVIEW ROLL","PAST ROLLS","UNDO LAST SHOT","FORMAT CARD"];menuItems.sort((a,b)=>o.indexOf(a.name)-o.indexOf(b.name));}return {S,action}')();const A=(...x)=>x.forEach(action);const as=require('assert');const has=t=>el.screen.innerHTML.includes('>'+t+'<');
+const {S,action}=new Function(src+';{const o=["SWITCH ROLL","NEW ROLL","EDIT ROLL NAME","END ROLL","REVIEW ROLL","PAST ROLLS","UNDO LAST SHOT","FORMAT CARD","FILM SNAKE"];menuItems.sort((a,b)=>o.indexOf(a.name)-o.indexOf(b.name));}return {S,action}')();const A=(...x)=>x.forEach(action);const as=require('assert');const has=t=>el.screen.innerHTML.includes('>'+t+'<');
 A('b5','down','b6');as(has('400'));A('up','up','up','up');as(has('3200'));for(let i=0;i<9;i++)A('down');as(has('50'));A('b6','b6');as(S.rolls[1].iso===50);console.log('iso ok');

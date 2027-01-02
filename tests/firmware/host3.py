@@ -11,7 +11,7 @@ open(sys.argv[1]+'/host3.cpp','w').write(r'''
 enum{BUTTON_1,BUTTON_2,BUTTON_3,BUTTON_4,BUTTON_5,BUTTON_6};
 unsigned long T=0;int count[6],cost=0;std::function<bool(int,unsigned long)> pin;
 unsigned long millis(){return T;}void delay(int d){T+=d;}bool digitalRead(int p){return pin(p,T);}
-void onButton(int);void handleButton(int i){count[i]++;T+=cost;onButton(i);}void drawDisplay(){T+=25;}
+void onButton(int);void updateSnake(unsigned long){}void handleButton(int i){count[i]++;T+=cost;onButton(i);}void drawDisplay(){T+=25;}
 bool isRepeatable(int i){return i==2||i==3;}
 struct{int contrast=0x6F,off=0;void setContrast(int c){contrast=c;}void setPowerSave(int o){off=o;}}display;
 '''+cut('// Screen sleep, counted','// Debounce: a button')+cut('// Debounce: a button','// Rolls\n')+cut('void setScreen(','// ---------- Arduino')+cut('#define REPEAT_DELAY_MS','// Only buttons 3')+cut('// Debounced state of button','// ---------- Screen sleep')+'enum Mode{MODE_MENU,MODE_FORMAT,MODE_MAIN};Mode mode=MODE_MAIN;int formats=0;void runFormat(){formats++;mode=MODE_MAIN;}\n'+cut('#define FORMAT_HOLD_MS','bool undoFailed')+cut('void handleFormat(','void runFormat')+cut('void updateFormatHold(','void handleSaveFailed')+loop+r'''

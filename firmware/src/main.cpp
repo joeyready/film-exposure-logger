@@ -83,7 +83,7 @@ int rollCount = 0;
 int currentRoll = -1;
 
 // UI modes
-enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT, MODE_PAST_ROLLS };
+enum Mode { MODE_MAIN, MODE_MENU, MODE_PICK_ROLL, MODE_CONFIRM_END, MODE_CONFIRM_UNDO, MODE_NEW_ROLL, MODE_NICKNAME, MODE_VIEW_SHOTS, MODE_EDIT_SHOT, MODE_SAVE_FAILED, MODE_NO_CARD, MODE_FORMAT, MODE_PAST_ROLLS, MODE_SNAKE };
 Mode mode = MODE_MAIN;
 
 // Roll nickname entry (no commas, so the CSV can't break)
@@ -139,6 +139,7 @@ void openReviewRoll();
 void openPastRolls();
 void openUndo();
 void openFormatCard();
+void openFilmSnake();
 
 // The main menu, top to bottom. Move a line to move the item; each name
 // carries its own action, so nothing else needs to change.
@@ -155,6 +156,7 @@ const MenuItem menuItems[] = {
     {"EDIT ROLL NAME", openEditName},
     {"PAST ROLLS",     openPastRolls},
     {"FORMAT CARD",    openFormatCard},
+    {"FILM SNAKE",     openFilmSnake},
 };
 const int MENU_COUNT = COUNT(menuItems);
 const int MENU_PAGE_SIZE = 4;
@@ -1007,6 +1009,151 @@ void drawSaveFailed() {
     drawVertical("OK", 114, 48);
 }
 
+// ---------- Film Snake ----------
+
+// Just for fun: each film eaten scores one, and every 10 speed it up.
+// It never touches the rolls or the SD card, so scores aren't kept.
+#define SNAKE_COLS  26
+#define SNAKE_ROWS  9
+#define SNAKE_START 3       // starting length
+#define SNAKE_CELLS (SNAKE_COLS * SNAKE_ROWS)
+#define SNAKE_SLOW_MS 260   // time per step at the start
+#define SNAKE_FASTER_MS 30  // every 10 films take this much off
+#define SNAKE_FAST_MS 80    // top speed
+
+enum SnakeState { SNAKE_READY, SNAKE_PLAYING, SNAKE_PAUSED, SNAKE_LOST, SNAKE_WON };
+SnakeState snakeState = SNAKE_READY;
+struct Cell { int x, y; };
+Cell snake[SNAKE_CELLS];    // head first
+int snakeLength = SNAKE_START;
+Cell snakeFilm;
+int snakeDir = 1;           // same numbers as the buttons: 0 left, 1 right, 2 down, 3 up
+int snakeTurns[2];          // turns waiting for the next steps, so quick presses aren't lost
+int snakeTurnCount = 0;
+unsigned long snakeMovedAt = 0;
+
+void drawDisplay();
+
+int snakeScore() { return snakeLength - SNAKE_START; }
+int snakeStepMs() { return max(SNAKE_SLOW_MS - snakeScore() / 10 * SNAKE_FASTER_MS, SNAKE_FAST_MS); }
+
+// Is the cell on the first n parts of the snake?
+bool onSnake(Cell c, int n) {
+    for (int i = 0; i < n; i++) if (snake[i].x == c.x && snake[i].y == c.y) return true;
+    return false;
+}
+
+void placeFilm() {
+    do {
+        snakeFilm.x = random(SNAKE_COLS);
+        snakeFilm.y = random(SNAKE_ROWS);
+    } while (onSnake(snakeFilm, snakeLength));
+}
+
+void newSnakeGame() {
+    snakeLength = SNAKE_START;
+    for (int i = 0; i < snakeLength; i++) snake[i] = {8 - i, SNAKE_ROWS / 2};
+    snakeDir = 1;
+    snakeTurnCount = 0;
+    placeFilm();
+    snakeState = SNAKE_READY;
+}
+
+void stepSnake() {
+    if (snakeTurnCount > 0) {
+        snakeDir = snakeTurns[0];
+        snakeTurns[0] = snakeTurns[1];
+        snakeTurnCount--;
+    }
+    Cell head = snake[0];
+    if (snakeDir == 0) head.x--;
+    if (snakeDir == 1) head.x++;
+    if (snakeDir == 2) head.y++;
+    if (snakeDir == 3) head.y--;
+
+    // The tail end moves out of the way, so it can't be hit
+    if (head.x < 0 || head.x >= SNAKE_COLS || head.y < 0 || head.y >= SNAKE_ROWS ||
+        onSnake(head, snakeLength - 1)) {
+        snakeState = SNAKE_LOST;
+        return;
+    }
+    bool ate = head.x == snakeFilm.x && head.y == snakeFilm.y;
+    if (ate) snakeLength++;
+    for (int i = snakeLength - 1; i > 0; i--) snake[i] = snake[i - 1];
+    snake[0] = head;
+    if (ate && snakeLength == SNAKE_CELLS) snakeState = SNAKE_WON;   // no room left
+    else if (ate) placeFilm();
+}
+
+void openFilmSnake() {
+    newSnakeGame();
+    mode = MODE_SNAKE;
+}
+
+void handleSnake(int i) {
+    if (i == 4) { mode = MODE_MENU; return; }               // BACK = quit
+    bool over = snakeState == SNAKE_LOST || snakeState == SNAKE_WON;
+    if (i == 5) {                                           // PLAY / STOP
+        if (snakeState == SNAKE_PLAYING) { snakeState = SNAKE_PAUSED; return; }
+        if (over) newSnakeGame();
+    } else {                                                // arrows steer, and also start
+        if (over) return;
+        int last = snakeTurnCount > 0 ? snakeTurns[snakeTurnCount - 1] : snakeDir;
+        bool turn = i / 2 != last / 2;                      // not straight on or backwards
+        if (turn && snakeTurnCount < 2) snakeTurns[snakeTurnCount++] = i;
+    }
+    if (snakeState != SNAKE_PLAYING) {
+        snakeState = SNAKE_PLAYING;
+        snakeMovedAt = millis();
+    }
+}
+
+// Called from every loop(): move the snake when its next step is due
+void updateSnake(unsigned long now) {
+    if (mode != MODE_SNAKE || snakeState != SNAKE_PLAYING) return;
+    if (now - snakeMovedAt < (unsigned long)snakeStepMs()) return;
+    snakeMovedAt = now;
+    stepSnake();
+    drawDisplay();
+}
+
+// Message box over the game (14 characters max)
+void drawSnakeMessage(const char* title, const char* text) {
+    display.setDrawColor(0);
+    display.drawBox(8, 18, 91, 27);
+    display.setDrawColor(1);
+    display.drawFrame(8, 18, 91, 27);
+    display.setFont(u8g2_font_6x13B_tf);
+    display.drawStr(53 - (int)strlen(title) * 3, 30, title);
+    display.setFont(u8g2_font_6x10_tf);
+    display.drawStr(53 - (int)strlen(text) * 3, 41, text);
+}
+
+void drawSnake() {
+    drawHeader("FILM SNAKE");
+    char score[12];
+    snprintf(score, sizeof(score), "%3d", snakeScore());
+    display.drawStr(87, 9, score);
+
+    // Walls: the header's rule, these two lines and the side labels' divider
+    display.drawVLine(0, 12, 39);
+    display.drawHLine(0, 50, 106);
+
+    for (int i = 0; i < snakeLength; i++)
+        display.drawBox(2 + snake[i].x * 4, 14 + snake[i].y * 4, 3, 3);
+    if (snakeState != SNAKE_WON) {                          // a little film canister
+        int x = 2 + snakeFilm.x * 4, y = 14 + snakeFilm.y * 4;
+        display.drawFrame(x - 1, y, 5, 4);
+        display.drawPixel(x + 1, y - 1);
+    }
+
+    if (snakeState == SNAKE_READY)  drawSnakeMessage("EAT THE FILM", "10 = SPEED UP");
+    if (snakeState == SNAKE_PAUSED) drawSnakeMessage("PAUSED", "PLAY = GO ON");
+    if (snakeState == SNAKE_LOST)   drawSnakeMessage("LIGHT LEAK!", "GAME OVER");
+    if (snakeState == SNAKE_WON)    drawSnakeMessage("NO ROOM LEFT!", "YOU WIN");
+    drawControls("BACK", snakeState == SNAKE_PLAYING ? "STOP" : "PLAY", true);
+}
+
 void drawDisplay() {
     display.clearBuffer();
     switch (mode) {
@@ -1023,6 +1170,7 @@ void drawDisplay() {
         case MODE_NO_CARD:     drawNoCard(); break;
         case MODE_FORMAT:      drawFormat(); break;
         case MODE_PAST_ROLLS:  drawPastRolls(); break;
+        case MODE_SNAKE:       drawSnake(); break;
     }
     display.sendBuffer();
 }
@@ -1297,6 +1445,7 @@ void handleButton(int i) {
         case MODE_NO_CARD:     handleNoCard(i); break;
         case MODE_FORMAT:      handleFormat(i); break;
         case MODE_PAST_ROLLS:  handlePastRolls(i); break;
+        case MODE_SNAKE:       handleSnake(i); break;
     }
 }
 
@@ -1398,6 +1547,7 @@ void loop() {
     }
 
     updateFormatHold(millis());
+    updateSnake(millis());
     updateScreen();
     delay(5);
 }

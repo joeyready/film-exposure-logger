@@ -1,8 +1,8 @@
 global.setTimeout=(f)=>{f();return 0;};global.setInterval=()=>0;
 const as=require('assert');const h=require('fs').readFileSync('simulator/index.html','utf8');const src=h.match(/<script>([\s\S]*)<\/script>/)[1];
 const el={};const mk=()=>({addEventListener(){}});global.document={getElementById:i=>i==='sdFail'?null:(el[i]??=mk()),querySelectorAll:()=>[],addEventListener(){}};global.window=mk();
-const {S,action}=new Function(src+';{const o=["SWITCH ROLL","NEW ROLL","EDIT ROLL NAME","END ROLL","REVIEW ROLL","PAST ROLLS","UNDO LAST SHOT","FORMAT CARD"];menuItems.sort((a,b)=>o.indexOf(a.name)-o.indexOf(b.name));}return {S,action}')();const A=(...x)=>x.forEach(action);const has=t=>el.screen.innerHTML.includes(t);const more=c=>el.screen.innerHTML.split(c).length-1===2;const sel=()=>el.screen.innerHTML.match(/class="inv">.*?>([^<]+)</)[1];
-A('b5');as(sel()==='SWITCH ROLL'&&!has('&gt;'));A('up');as(sel()==='FORMAT CARD');A('down');as(sel()==='SWITCH ROLL');
+const {S,action}=new Function(src+';{const o=["SWITCH ROLL","NEW ROLL","EDIT ROLL NAME","END ROLL","REVIEW ROLL","PAST ROLLS","UNDO LAST SHOT","FORMAT CARD","FILM SNAKE"];menuItems.sort((a,b)=>o.indexOf(a.name)-o.indexOf(b.name));}return {S,action}')();const A=(...x)=>x.forEach(action);const has=t=>el.screen.innerHTML.includes(t);const more=c=>el.screen.innerHTML.split(c).length-1===2;const sel=()=>el.screen.innerHTML.match(/class="inv">.*?>([^<]+)</)[1];
+A('b5');as(sel()==='SWITCH ROLL'&&!has('&gt;'));A('up');as(sel()==='FILM SNAKE'&&has('3/3'));A('down');as(sel()==='SWITCH ROLL');
 A('b6');as(has('R01*ISO 400   0')&&has('No others open'));A('up','down');as(S.pickIndex===0);A('b5','b5');
 A('b5','down','down','down','b6');as(has('End R01?')&&has('New roll ISO 400')&&!has('▼')&&has('BACK = CANCEL'));A('b5','b5');
 for(let i=0;i<5;i++)A('b5','down','b6','b6','b6');                    // R02..R06

@@ -279,6 +279,7 @@
       { name: "EDIT ROLL NAME", open: () => openEditName() },
       { name: "PAST ROLLS",     open: () => { S.pastCursor = S.pastTop = 0; S.mode = "past"; } },
       { name: "FORMAT CARD",    open: () => { S.formatHeld = 0; S.mode = "format"; } },
+      { name: "FILM SNAKE",     open: () => { newSnakeGame(); S.mode = "snake"; } },
     ];
     const MENU_PAGE_SIZE = 4;
     const saveFailedJokes = ["NEGATIVE, CAPTAIN", "I'VE BEEN FRAMED", "IT DIDN'T CLICK"];
@@ -301,7 +302,7 @@
     const REPEAT_ACCEL_AFTER = 8;
 
     const S = {
-      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed | format | formatting | formatted | past
+      mode: "welcome",       // welcome | nocard | main | menu | pick | confirm | undo | newroll | nickname | shots | editshot | savefailed | format | formatting | formatted | past | snake
       selectedSetting: 0,    // 0 shutter, 1 aperture
       shutterIndex: 13,
       apertureIndex: 7,
@@ -622,7 +623,7 @@
     }
 
     function render() {
-      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard, format: drawFormat, formatting: drawFormatting, formatted: drawFormatted, past: drawPast }[S.mode];
+      const draw = { main: drawMain, menu: drawMenu, pick: drawPick, confirm: drawConfirm, undo: drawUndo, newroll: drawNewRoll, nickname: drawNickname, shots: drawShots, editshot: drawEditShot, savefailed: drawSaveFailed, welcome: drawWelcome, nocard: drawNoCard, format: drawFormat, formatting: drawFormatting, formatted: drawFormatted, past: drawPast, snake: drawSnake }[S.mode];
       $("screen").innerHTML = draw();
       $("exposuresLog").textContent = S.exposures.slice(-8).join("\n");
       $("rollsLog").textContent = S.rollEvents.slice(-8).join("\n");
@@ -815,8 +816,88 @@
       }
     }
 
+    // ---------- Film Snake (mirrors firmware) ----------
+    // Each film eaten scores one, and every 10 speed it up. Scores aren't kept.
+    const SNAKE_COLS = 26, SNAKE_ROWS = 9;
+    const SNAKE_START = 3;      // starting length
+    const SNAKE_SLOW_MS = 260;  // time per step at the start
+    const SNAKE_FASTER_MS = 30; // every 10 films take this much off
+    const SNAKE_FAST_MS = 80;   // top speed
+    const SNAKE_MOVES = { left: [-1, 0], right: [1, 0], down: [0, 1], up: [0, -1] };
+    const G = { state: "ready", body: [], film: [0, 0], dir: "right", turns: [], movedAt: 0 }; // ready | playing | paused | lost | won
+    const snakeScore = () => G.body.length - SNAKE_START;
+    const snakeStepMs = () => Math.max(SNAKE_SLOW_MS - Math.floor(snakeScore() / 10) * SNAKE_FASTER_MS, SNAKE_FAST_MS);
+    const onSnake = ([x, y], n) => G.body.slice(0, n).some((c) => c[0] === x && c[1] === y);
+    function placeFilm() {
+      do G.film = [Math.floor(Math.random() * SNAKE_COLS), Math.floor(Math.random() * SNAKE_ROWS)];
+      while (onSnake(G.film, G.body.length));
+    }
+    function newSnakeGame() {
+      G.body = Array.from({ length: SNAKE_START }, (_, i) => [8 - i, Math.floor(SNAKE_ROWS / 2)]);
+      G.dir = "right";
+      G.turns = [];
+      placeFilm();
+      G.state = "ready";
+      say("FILM SNAKE — eat the film; it speeds up every 10. Arrows steer, SHOT plays or pauses, MENU quits.");
+    }
+    function stepSnake() {
+      if (G.turns.length) G.dir = G.turns.shift();
+      const [dx, dy] = SNAKE_MOVES[G.dir];
+      const head = [G.body[0][0] + dx, G.body[0][1] + dy];
+      // The tail end moves out of the way, so it can't be hit
+      if (head[0] < 0 || head[0] >= SNAKE_COLS || head[1] < 0 || head[1] >= SNAKE_ROWS
+          || onSnake(head, G.body.length - 1)) { G.state = "lost"; return; }
+      const ate = head[0] === G.film[0] && head[1] === G.film[1];
+      G.body.unshift(head);
+      if (!ate) G.body.pop();
+      else if (G.body.length === SNAKE_COLS * SNAKE_ROWS) G.state = "won"; // no room left
+      else placeFilm();
+    }
+    function handleSnake(a) {
+      if (a === "b5") { S.mode = "menu"; return; }           // BACK = quit
+      const over = G.state === "lost" || G.state === "won";
+      if (a === "b6") {                                      // PLAY / STOP
+        if (G.state === "playing") { G.state = "paused"; return; }
+        if (over) newSnakeGame();
+      } else {                                               // arrows steer, and also start
+        if (over) return;
+        const last = G.turns.at(-1) ?? G.dir;
+        const turn = (SNAKE_MOVES[a][0] === 0) !== (SNAKE_MOVES[last][0] === 0); // not straight on or backwards
+        if (turn && G.turns.length < 2) G.turns.push(a);
+      }
+      if (G.state !== "playing") { G.state = "playing"; G.movedAt = performance.now(); }
+    }
+    function updateSnake() {
+      if (S.mode !== "snake" || G.state !== "playing") return;
+      const now = performance.now();
+      if (now - G.movedAt < snakeStepMs()) return;
+      G.movedAt = now;
+      stepSnake();
+      render();
+    }
+    setInterval(updateSnake, 10);
+
+    const frame = (x, y, w, h) => hline(x, y, w) + hline(x, y + h - 1, w) + vline(x, y, h) + vline(x + w - 1, y, h);
+    const snakeMessage = (title, text) =>
+      `<div class="inv">${box(8, 18, 91, 27)}</div>` + frame(8, 18, 91, 27)
+      + txt(53 - title.length * 3, 30, 13, title) + txt(53 - text.length * 3, 41, 10, text);
+    function drawSnake() {
+      let out = header("FILM SNAKE") + txt(87, 9, 10, String(snakeScore()).padStart(3));
+      out += vline(0, 12, 39) + hline(0, 50, 106);           // walls
+      for (const [x, y] of G.body) out += box(2 + x * 4, 14 + y * 4, 3, 3);
+      if (G.state !== "won") {                               // a little film canister
+        const x = 2 + G.film[0] * 4, y = 14 + G.film[1] * 4;
+        out += frame(x - 1, y, 5, 4) + box(x + 1, y - 1, 1, 1);
+      }
+      if (G.state === "ready") out += snakeMessage("EAT THE FILM", "10 = SPEED UP");
+      if (G.state === "paused") out += snakeMessage("PAUSED", "PLAY = GO ON");
+      if (G.state === "lost") out += snakeMessage("LIGHT LEAK!", "GAME OVER");
+      if (G.state === "won") out += snakeMessage("NO ROOM LEFT!", "YOU WIN");
+      return out + controls("BACK", G.state === "playing" ? "STOP" : "PLAY", true);
+    }
+
     function action(a) {
-      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard, format: handleFormat, formatting: () => {}, formatted: () => {}, past: handlePast }[S.mode])(a);
+      ({ main: handleMain, menu: handleMenu, pick: handlePick, confirm: handleConfirm, undo: handleUndo, newroll: handleNewRoll, nickname: handleNickname, shots: handleShots, editshot: handleEditShot, savefailed: handleSaveFailed, welcome: () => {}, nocard: handleNoCard, format: handleFormat, formatting: () => {}, formatted: () => {}, past: handlePast, snake: handleSnake }[S.mode])(a);
       render();
     }
 

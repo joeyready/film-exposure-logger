@@ -14,5 +14,6 @@ You need Node.js, Python 3 and a C++ compiler, but not the logger itself.
   - `host2.py`: checking that a shot was saved
   - `host3.py`: button debounce, hold-to-format and screen sleep
   - `host4.py`: restoring the last settings
+  - `host5.py`: Film Snake
 
 These don't replace testing on the real device.

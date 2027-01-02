@@ -87,6 +87,7 @@ On some screens the two side buttons do something else, such as Edit or Save. Th
 | Edit Roll Name | Renames the current roll; a blank name removes it |
 | Past Rolls | Reviews rolls you have ended, newest first |
 | Format Card | Erases everything on the SD card; hold OK for three seconds |
+| Film Snake | A small game, just for fun: eat the film, and it speeds up every 10 |
 
 Good to know:
 
